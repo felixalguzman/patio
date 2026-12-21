@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,6 +75,39 @@ func TestPrivateSession(t *testing.T) {
 		h.ServeHTTP(w, r)
 		if w.Code != tc.want || strings.Contains(w.Body.String(), key) {
 			t.Errorf("%v got %d", tc, w.Code)
+		}
+	}
+}
+
+func TestWarmPreviews(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("PATIO_ENCODER", "cpu")
+	c := Config{Host: "192.0.2.10", Username: "demo", Password: "demo", FrameRate: 15, Cameras: []Camera{{2, "One"}, {3, "Two"}}}
+	for _, mode := range []string{"", "1"} {
+		t.Setenv("PATIO_PRELOAD", mode)
+		data, err := config(c)
+		var relay struct{ Preload, Streams map[string]string }
+		if err != nil || json.Unmarshal(data, &relay) != nil {
+			t.Fatal("bad config")
+		}
+		want := 0
+		if mode == "1" {
+			want = 2
+		}
+		if len(relay.Preload) != want {
+			t.Fatal("wrong preload count")
+		}
+		for id, cmd := range relay.Streams {
+			warm := mode == "1" && strings.HasSuffix(id, "sd")
+			if (relay.Preload[id] == "video") != warm || strings.Contains(cmd, " -g 5 ") != warm || !strings.Contains(cmd, " -r:v 15 -fps_mode cfr ") {
+				t.Fatal(id)
+			}
+		}
+	}
+	for _, fps := range []int{-1, 61} {
+		c.FrameRate = fps
+		if c.validate() == nil {
+			t.Fatal("invalid frame rate accepted")
 		}
 	}
 }

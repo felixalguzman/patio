@@ -31,11 +31,15 @@ type Camera struct {
 type Config struct {
 	Host, Username, Password string
 	Cameras                  []Camera
+	FrameRate                int `json:"frameRate"`
 }
 
 func (c Config) validate() error {
 	if net.ParseIP(c.Host).To4() == nil || c.Password == "" || c.Username == "" || len(c.Cameras) == 0 {
 		return errors.New("supply an IPv4 address, credentials and cameras")
+	}
+	if c.FrameRate < 0 || c.FrameRate > 60 {
+		return errors.New("invalid frameRate")
 	}
 	seen := map[int]bool{}
 	for _, cam := range c.Cameras {
@@ -65,25 +69,40 @@ func config(c Config) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A short probe can return an invalid nominal rate for RTSP. Pass the
+	// known camera rate to the encoder and normalize outgoing timestamps.
+	rateFlags := ""
+	if os.Getenv("PATIO_ENCODER") == "qsv" {
+		input += " -readrate 1 -readrate_initial_burst 0.001 -readrate_catchup 1.15"
+	}
+	if c.FrameRate > 0 {
+		rateFlags = fmt.Sprintf(" -r:v %d -fps_mode cfr", c.FrameRate)
+	}
 	streams := map[string]string{}
+	preload := map[string]string{}
 	for _, cam := range c.Cameras {
 		n := cam.Channel
 		for i, q := range []string{"hd", "sd"} {
 			id := fmt.Sprint(n, q)
 			u := fmt.Sprintf("rtsp://%s@%s:554/unicast/c%d/s%d/live", url.UserPassword(c.Username, c.Password), c.Host, n, i)
 			file := "source-" + id + ".ffconcat"
-			if err := os.WriteFile(file, []byte("ffconcat version 1.0\nfile '"+u+"'\noption rtsp_transport tcp\noption timeout 7000000\noption analyzeduration 150000\noption probesize 64000\n"), 0600); err != nil {
+			if err := os.WriteFile(file, []byte("ffconcat version 1.0\nfile '"+u+"'\noption rtsp_transport tcp\noption timeout 7000000\noption analyzeduration 1\noption fpsprobesize 0\noption probesize 16384\n"), 0600); err != nil {
 				return nil, err
+			}
+			gop := "15"
+			if q == "sd" && os.Getenv("PATIO_PRELOAD") == "1" {
+				preload[id] = "video"
+				gop = "5"
 			}
 			rate := "600k"
 			if q == "hd" {
 				rate = "4M"
 			}
-			streams[id] = "exec:ffmpeg -nostdin -hide_banner -loglevel error " + input + " -f concat -safe 0 -protocol_whitelist file,tcp,udp,rtp,rtsp -analyzeduration 150000 -probesize 64000 -i " + file + " -map 0:v:0 -an " + encoder + " -bf 0 -g 15 -b:v " + rate + " -f rtsp -rtsp_transport tcp {output}"
+			streams[id] = "exec:ffmpeg -nostdin -hide_banner -loglevel error " + input + " -f concat -safe 0 -protocol_whitelist file,tcp,udp,rtp,rtsp -analyzeduration 1 -fpsprobesize 0 -probesize 16384 -i " + file + " -map 0:v:0 -an " + encoder + rateFlags + " -bf 0 -g " + gop + " -b:v " + rate + " -flush_packets 1 -muxdelay 0 -f rtsp -rtsp_transport tcp {output}"
 
 		}
 	}
-	return json.Marshal(map[string]any{"api": map[string]any{"listen": "127.0.0.1:11984"}, "rtsp": map[string]string{"listen": "127.0.0.1:18554"}, "webrtc": map[string]any{"listen": ":18555", "ice_servers": []string{}}, "streams": streams, "log": map[string]string{"level": "error"}})
+	return json.Marshal(map[string]any{"api": map[string]any{"listen": "127.0.0.1:11984"}, "rtsp": map[string]string{"listen": "127.0.0.1:18554"}, "webrtc": map[string]any{"listen": ":18555", "ice_servers": []string{}}, "preload": preload, "streams": streams, "log": map[string]string{"level": "error"}})
 }
 func handler(key string, tls bool, cams []Camera) http.Handler {
 	mux := http.NewServeMux()

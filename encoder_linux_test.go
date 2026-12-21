@@ -34,7 +34,7 @@ func TestHardwareEncoder(t *testing.T) {
 			check(output, "-c:v h264_"+mode, "-async_depth 1")
 			if mode == "qsv" {
 				check(input, "-init_hw_device vaapi=va:/dev/dri/renderD128", "-init_hw_device qsv=qs@va", "-hwaccel_device qs", "-c:v hevc_qsv", "-async_depth 1")
-				check(output, "-preset veryfast", "-look_ahead 0")
+				check(output, "-preset veryfast", "-look_ahead 0", "-bsf:v filter_units=remove_types=6")
 			} else {
 				check(input, "-hwaccel_device /dev/dri/renderD128")
 				check(output, "-vf scale_vaapi=format=nv12")

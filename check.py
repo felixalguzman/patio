@@ -16,7 +16,18 @@ def run(browser):
     count = page.locator(".tile").count()
     page.locator("section .live").nth(count - 1).wait_for(timeout=15000)
     print(f"All {count} previews from login: {monotonic() - start:.2f}s")
-    page.wait_for_timeout(3000)
+    def quality():
+        return page.locator("section video").evaluate_all(
+            """vs=>vs.map(v=>{const q=v.getVideoPlaybackQuality();
+            return [q.totalVideoFrames,q.droppedVideoFrames]})"""
+        )
+
+    page.wait_for_timeout(1500)
+    before = quality()
+    page.wait_for_timeout(int(os.getenv("PATIO_SAMPLE_MS", "5000")))
+    after = quality()
+    print("Steady-state frames and presentation drops per camera:",
+          [[a-b, c-d] for (a,c),(b,d) in zip(after,before)])
     print("Preview width and dropped frames:", page.locator("section video").evaluate_all(
         "vs=>vs.map(v=>[v.videoWidth,v.getVideoPlaybackQuality().droppedVideoFrames])"
     ))
@@ -25,6 +36,7 @@ def run(browser):
     page.locator("dialog .live").wait_for(timeout=15000)
     dimensions = page.locator("dialog video").evaluate("v=>[v.videoWidth,v.videoHeight]")
     print(f"Main stream {dimensions}: {monotonic() - start:.2f}s")
+    assert page.locator("dialog .preview").count() == 0
     page.click("#back")
     page.click("#pause")
     assert page.locator("video").evaluate_all("vs=>vs.every(v=>!v.srcObject)")

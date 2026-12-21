@@ -204,3 +204,12 @@ article figure {
     font-size: 11px;
   }
 }
+
+article.switching em {
+  inset: auto auto 12px 12px;
+  width: auto;
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: #000b;
+  color: white;
+}

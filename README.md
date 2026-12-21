@@ -42,11 +42,27 @@ Set the mode before starting the server. There is no automatic hardware fallback
 
 For example, `PATIO_ENCODER=qsv sh start.sh`. Linux GPU modes require access to /dev/dri/renderD128 and a compatible FFmpeg on PATH. Use a non-root account. The QSV and VideoToolbox paths assume HEVC input. Hardware paths are experimental. Test in the intended user session before setting up unattended hosting.
 
+## Faster preview startup
+
+The default is on-demand. Set `PATIO_PRELOAD=1` to keep only the preview streams running on the server. With preloading enabled, the NVR and GPU stay busy even with no viewers. The browser still disconnects on pause or when hidden. During a main-stream visit the grid retains its browser connections for up to 15 seconds for fast return. A small SD indicator identifies the live preview while HD connects.
+
+If all camera profiles use the same known rate, set a top-level `"frameRate": 15` in private/camera.json for 15 fps. This sets the outbound constant frame rate and avoids relying on a short RTSP probe. Choose the actual camera rate or omit the setting for automatic detection. No camera or NVR settings are written.
+
+Tested Intel Linux command with FFmpeg 8.1.3 and a compatible render device:
+
+```sh
+PATIO_ENCODER=qsv PATIO_PRELOAD=1 sh start.sh
+```
+
+The Quick Sync path paces incoming video, removes supplemental H.264 metadata from the converted output and uses short keyframe intervals on warm previews. It needs FFmpeg support for `readrate_initial_burst`, `readrate_catchup` and `filter_units`. Browser buffering can trade some latency for smoother playback.
+
 ## Performance checks
 
 Run `go test ./...` for offline tests. With Chrome and Python Playwright installed, run `python3 check.py` from the repository while Patio is running locally. The browser opens all configured cameras and the first main stream. The page reports time from starting the connections to detecting playback. The script also includes login and UI overhead. Neither measures scene-to-screen latency.
 
-In a short Intel Linux Quick Sync pilot, five grid opens reached six playing 640×360 previews in 1.1–1.2 seconds on the in-app timer. Switching to a 2304×1296 stream took 0.80–1.32 seconds including browser interaction. Some browser frames dropped. Results will vary with keyframe interval, network conditions, hardware and other workloads. Sustained performance during simultaneous media transcoding remains unverified.
+Set `PATIO_SAMPLE_MS=30000` to sample presentation drops for 30 seconds after the first 1.5 seconds. Run the same check multiple times, both at idle and during a real media transcode. Browser presentation drops, decoder drops and packet loss are different metrics.
+
+A six-camera Linux Quick Sync trial with warm previews reached the grid in 0.86 seconds from login during one concurrent media transcode. Across five opens under increasing CPU pressure the range was 0.84–2.33 seconds. Warm previews used about 5% of total host CPU and 377 MiB combined process RSS with no viewers in one sample. Results are hardware and load dependent. Test sustained workloads and watch temperatures before choosing an always-on configuration.
 
 ## Network boundaries
 
