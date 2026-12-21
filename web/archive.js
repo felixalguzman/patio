@@ -37,7 +37,47 @@ let start,
   request,
   clip,
   editing = false;
+// Load only visible rows, serially. A seek always takes priority.
+const visible = new Set();
+let loading, previewTimer;
+function cancelPreview() {
+  clearTimeout(previewTimer);
+  loading?.removeAttribute("src");
+  loading = null;
+}
+function previews() {
+  if (document.hidden || clip || loading || panel.hidden) return;
+  const img = [...visible].find(
+    (el) => el.isConnected && !el.hasAttribute("src"),
+  );
+  if (!img) return;
+  loading = img;
+  img.onload = img.onerror = () => {
+    if (loading !== img || !img.hasAttribute("src")) return;
+    img.classList.toggle("ready", !!img.naturalWidth);
+    loading = null;
+    if (img.naturalWidth) previews();
+    else previewTimer = setTimeout(previews, 1500);
+  };
+  img.src = img.dataset.url;
+}
+const observer = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (isIntersecting) visible.add(target);
+    else visible.delete(target);
+  }
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(previews, 350);
+});
+function clearPreviews() {
+  observer.disconnect();
+  visible.clear();
+  cancelPreview();
+}
 function stop() {
+  $("#stopReplay").disabled = true;
+  clip?.controller?.abort();
+  if (clip?.objectURL) URL.revokeObjectURL(clip.objectURL);
   clip = null;
   video.pause();
   video.removeAttribute("src");
@@ -46,6 +86,7 @@ function stop() {
 }
 function close() {
   request?.abort();
+  clearPreviews();
   stop();
   panel.hidden = true;
 }
@@ -57,9 +98,62 @@ function point(t) {
 function atClock() {
   return Date.parse(day.value + "T" + clock.value) / 1000;
 }
+// Native progressive MP4 playback can report buffered data while refusing seeks.
+// Feed the same fragments into MediaSource where available.
+function stream(session) {
+  const mime = 'video/mp4; codecs="avc1.42C01F"';
+  if (!window.MediaSource?.isTypeSupported(mime)) {
+    video.src = session.url;
+    return;
+  }
+  const source = new MediaSource();
+  session.controller = new AbortController();
+  const { signal } = session.controller;
+  source.addEventListener(
+    "sourceopen",
+    async () => {
+      if (signal.aborted) return;
+      try {
+        const buffer = source.addSourceBuffer(mime);
+        const response = await fetch(session.url, { signal });
+        if (!response.ok) throw Error();
+        const reader = response.body.getReader();
+        function update(action) {
+          return new Promise((resolve, reject) => {
+            buffer.onupdateend = resolve;
+            buffer.onerror = buffer.onabort = reject;
+            action();
+          });
+        }
+        while (!signal.aborted) {
+          const { done, value } = await reader.read();
+          if (signal.aborted) return;
+          if (done) {
+            source.endOfStream();
+            return;
+          }
+          if (
+            buffer.buffered.length &&
+            video.currentTime - buffer.buffered.start(0) > 120
+          ) {
+            await update(() => buffer.remove(0, video.currentTime - 90));
+          }
+          await update(() => buffer.appendBuffer(value));
+        }
+      } catch {
+        if (signal.aborted) return;
+        session.controller.abort();
+        if (source.readyState === "open" && !source.sourceBuffers[0]?.updating)
+          source.endOfStream("network");
+        message.textContent = "No se pudo reproducir. Prueba otra hora.";
+      }
+    },
+    { once: true },
+  );
+  video.src = session.objectURL = URL.createObjectURL(source);
+}
 function play(t, tag = false) {
   if (!index || !Number.isFinite(t)) return;
-  stop();
   const range = index.coverage.find(([a, b]) => t >= a && t <= b);
   if (tag) t = Math.max(range?.[0] ?? start, t - 10);
   if (t < start || t >= end || t >= now()) {
@@ -67,16 +161,34 @@ function play(t, tag = false) {
     return;
   }
   point(t);
-  const to = Math.min(t + 60, end, now());
+  if (clip && !video.error && t >= clip.from && t < clip.to) {
+    const offset = t - clip.from;
+    for (let i = 0; i < video.buffered.length; i++) {
+      if (
+        video.seekable.length &&
+        offset < video.seekable.end(video.seekable.length - 1) &&
+        video.buffered.start(i) <= offset &&
+        offset < video.buffered.end(i)
+      ) {
+        video.currentTime = offset;
+        video.play().catch(() => {});
+        return;
+      }
+    }
+  }
+  cancelPreview();
+  stop();
+  $("#stopReplay").disabled = false;
+  const to = Math.min(t + 600, end, now(), range ? range[1] + 1 : t + 60);
   clip = {
     from: t,
     to,
-    url: "/archive/clip/" + channel.value + "?from=" + t + "&to=" + to,
+    url: "/archive/play/" + channel.value + "?from=" + t + "&to=" + to,
   };
   message.textContent = range
     ? "Abriendo grabación…"
     : "Sin registro en el índice. Buscando video…";
-  video.src = clip.url;
+  stream(clip);
   video.play().catch((err) => {
     if (err.name === "NotAllowedError")
       message.textContent = "Pulsa ▶ para reproducir.";
@@ -96,10 +208,25 @@ video.ontimeupdate = () => {
     point(Math.min(end - 1, clip.from + Math.floor(video.currentTime)));
 };
 video.onended = () => {
-  if (clip)
-    message.textContent = "Fin del clip. Elige otra hora para continuar.";
+  if (!clip || !video.ended) return;
+  if (video.currentTime + 2 < clip.to - clip.from) {
+    message.textContent =
+      "La grabación terminó antes de tiempo. Elige otra hora.";
+    return;
+  }
+  const next = index.coverage.find(([, b]) => b >= clip.to);
+  if (next && clip.to < Math.min(end, now())) {
+    const t = Math.max(next[0], clip.to);
+    const gap = t > clip.to;
+    play(t);
+    if (gap) message.textContent = "Salto al siguiente tramo · " + stamp(t);
+    return;
+  }
+  message.textContent =
+    "Fin de las grabaciones disponibles. Pulsa ↻ para actualizar.";
 };
 function events() {
+  clearPreviews();
   const marks = $("#marks"),
     list = $("#events");
   marks.replaceChildren();
@@ -124,10 +251,17 @@ function events() {
     marks.append(mark);
     const button = document.createElement("button");
     button.style.setProperty("--tag", color);
-    button.textContent = labels[type];
+    const img = document.createElement("img");
+    img.alt = "";
+    img.dataset.url =
+      "/archive/thumb/" + channel.value + "?from=" + t + "&to=" + (t + 3);
+    const detail = document.createElement("span");
+    detail.textContent = labels[type];
+    button.append(img, detail);
+    observer.observe(img);
     const time = document.createElement("small");
     time.textContent = stamp(t);
-    button.append(time);
+    detail.append(time);
     button.onclick = () => {
       list.querySelector("[aria-current]")?.removeAttribute("aria-current");
       button.setAttribute("aria-current", "true");
@@ -141,6 +275,7 @@ function events() {
 }
 async function load(autoplay = false) {
   request?.abort();
+  clearPreviews();
   const ctrl = (request = new AbortController());
   const oldTime = atClock();
   editing = false;
@@ -236,19 +371,38 @@ pos.onchange = () => {
   editing = false;
   play(start + Number(pos.value));
 };
-$("#earlier").onclick = () => play((clip?.from ?? atClock()) - 60);
-$("#later").onclick = () => play(clip?.to ?? atClock() + 60);
+$("#earlier").onclick = () => play(atClock() - 60);
+$("#later").onclick = () => play(atClock() + 60);
 $("#download").onclick = () => {
   if (!clip) return;
   const link = document.createElement("a");
-  link.href = clip.url + "&download=1";
+  const from = clip.from + Math.floor(video.currentTime / 60) * 60;
+  const lo = from >= clip.to ? Math.max(clip.from, clip.to - 60) : from;
+  link.href =
+    "/archive/clip/" +
+    channel.value +
+    "?from=" +
+    lo +
+    "&to=" +
+    Math.min(lo + 60, clip.to) +
+    "&download=1";
   link.download = "patio.mp4";
   stop();
   link.click();
   message.textContent = "Descargando el clip a velocidad de reproducción…";
 };
-window.addEventListener("pagehide", stop);
+$("#stopReplay").onclick = () => {
+  stop();
+  message.textContent = "Elige una hora o un evento.";
+  previewTimer = setTimeout(previews, 600);
+};
+window.addEventListener("pagehide", () => {
+  cancelPreview();
+  stop();
+});
 document.addEventListener("visibilitychange", () => {
+  if (document.hidden) cancelPreview();
+  else previews();
   if (document.hidden && clip) {
     stop();
     message.textContent =

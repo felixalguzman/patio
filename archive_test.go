@@ -30,6 +30,9 @@ func TestArchiveAuthorizationAndBounds(t *testing.T) {
 		auth   bool
 		status int
 	}{
+		{"play/2?from=1&to=3", false, 401}, {"thumb/2?from=1&to=3", false, 401},
+		{"play/2?from=1&to=602", true, 400}, {"thumb/2?from=1&to=5", true, 400},
+		{"play/2?from=1&to=61&download=1", true, 400}, {"thumb/3?from=1&to=3", true, 400},
 		{"day/2?from=1&to=3", false, 401}, {"clip/2?from=1&to=3", false, 401},
 		{"clip/2?from=1&to=62", true, 400}, {"clip/2?from=10&to=1", true, 400},
 		{"clip/3?from=1&to=3", true, 400}, {"day/2?from=1&to=99999", true, 400},
@@ -80,4 +83,25 @@ func TestArchiveSplitAndUnavailablePeople(t *testing.T) {
 	if _, err := a.records(context.Background(), 2, 10, 200, false, 7); err == nil {
 		t.Fatal("unbounded pagination")
 	}
+}
+
+func TestReplayPriority(t *testing.T) {
+	a := newArchive(Config{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if !a.reserve(ctx, cancel) || a.reserve(ctx, cancel) {
+		t.Fatal("expected one thumbnail")
+	}
+	done := make(chan bool, 1)
+	go func() { done <- a.reserve(context.Background(), nil) }()
+	select {
+	case <-ctx.Done():
+		a.release()
+	case <-done:
+		t.Fatal("thumbnail was not preempted")
+	}
+	if !<-done || a.reserve(context.Background(), cancel) {
+		t.Fatal("playback lost priority")
+	}
+	a.release()
 }

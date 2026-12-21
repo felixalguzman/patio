@@ -246,3 +246,22 @@ button:disabled {
 #marks div:hover {
   outline: 2px solid #fff;
 }
+#events img {
+  width: 80px;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  opacity: 0;
+  border-radius: 6px;
+}
+#events img.ready {
+  opacity: 1;
+}
+#events small {
+  display: block;
+  margin: 4px 0 0;
+  color: #b4c5c4;
+}
+#events button {
+  padding: 9px 4px;
+  gap: 9px;
+}

@@ -38,7 +38,9 @@ Green bands show coverage reported by the NVR. An empty band can also mean missi
 
 The recorder needs compatible HTTP Digest LAPI endpoints on port 80 and RTSP replay on port 554. Give the configured account read access to the recording index and replay. **Anyone with the Patio key can view and download accessible recordings for the configured channels.** Rotate the key before upgrading if it was previously shared for live-only viewing.
 
-The player streams one silent H.264 MP4 clip at a time, up to 60 seconds, using software encoding at 1280 pixels wide. Scrubbing the day timeline requests a new clip. Native player seeking depends on buffered data. **Descargar clip** stops playback and requests that clip again at playback speed. A download occupies the playback slot until it completes. The original footage stays on the recorder. Clip timing may vary with NVR keyframes. Archive availability depends on firmware, retention, permissions and the camera assigned to that channel at the time.
+Playback uses silent H.264 at 1280 pixels wide, software encoded on demand. Patio automatically requests the next block after up to ten minutes and skips indexed gaps within the selected day. A block transition may briefly pause the picture. Playback stops at the end of the loaded index. Refresh to see newer footage. Short seeks reuse buffered video where the browser supports it. Other jumps start a new recorder request.
+
+Visible event rows load small stills one at a time from the recorded video. A still may show a nearby keyframe. Playback takes priority over thumbnails. Use **Detener** to release the replay session and resume loading previews. **Descargar minuto** stops playback and requests the current minute of the playback block at playback speed, up to 60 seconds. A download occupies the single replay slot until it completes. The original footage stays on the recorder. Clip timing may vary with NVR keyframes. Archive availability depends on firmware, retention, permissions and the camera assigned to that channel at the time.
 
 ## Video paths
 
@@ -70,6 +72,7 @@ The Quick Sync path paces incoming video, removes supplemental H.264 metadata fr
 ## Performance checks
 
 Run `go test ./...` for offline tests. With Chrome and Python Playwright installed, run `python3 check.py` from the repository while Patio is running locally. The browser opens all configured cameras and the first main stream. The page reports time from starting the connections to detecting playback. The script also includes login and UI overhead. Neither measures scene-to-screen latency.
+Set `PATIO_EVENT_CHANNEL` to a configured channel number with recorded events today to include a thumbnail, playback startup and buffered rewind check.
 
 Set `PATIO_SAMPLE_MS=30000` to sample presentation drops for 30 seconds after the first 1.5 seconds. Run the same check multiple times, both at idle and during a real media transcode. Browser presentation drops, decoder drops and packet loss are different metrics.
 

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/icholy/digest"
@@ -27,10 +28,13 @@ type timeline struct {
 	PeopleUnavailable bool                  `json:"peopleUnavailable"`
 }
 type archive struct {
-	cfg      Config
-	client   *http.Client
-	slots    chan struct{}
-	searches chan struct{}
+	cfg         Config
+	client      *http.Client
+	slots       chan struct{}
+	searches    chan struct{}
+	mu          sync.Mutex
+	cancelThumb context.CancelFunc
+	waiting     int
 }
 
 func newArchive(c Config) *archive {
@@ -145,8 +149,9 @@ func (a *archive) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hi = min(hi, now)
-	if r.PathValue("kind") == "clip" {
-		if hi-lo > 60 {
+	kind := r.PathValue("kind")
+	if limit, ok := map[string]int64{"clip": 60, "play": 600, "thumb": 3}[kind]; ok {
+		if hi-lo > limit || (kind != "clip" && r.URL.Query().Has("download")) {
 			w.WriteHeader(400)
 			return
 		}
@@ -178,25 +183,82 @@ func (a *archive) query(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
-func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int64) {
-	ctx, cancel := context.WithTimeout(r.Context(), 85*time.Second)
-	defer cancel()
-	// Allow a moment for the preceding FFmpeg process to exit after a seek.
+// Reserve the single replay session. A foreground seek preempts a thumbnail.
+func (a *archive) reserve(ctx context.Context, thumb context.CancelFunc) bool {
+	a.mu.Lock()
+	if thumb != nil {
+		defer a.mu.Unlock()
+		if a.waiting > 0 {
+			return false
+		}
+		select {
+		case a.slots <- struct{}{}:
+			a.cancelThumb = thumb
+			return true
+		default:
+			return false
+		}
+	}
+	a.waiting++
+	if a.cancelThumb != nil {
+		a.cancelThumb()
+	}
+	a.mu.Unlock()
+	defer func() { a.mu.Lock(); a.waiting--; a.mu.Unlock() }()
 	select {
 	case a.slots <- struct{}{}:
-		defer func() { <-a.slots }()
+		return true
 	case <-time.After(2 * time.Second):
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+func (a *archive) release() {
+	a.mu.Lock()
+	a.cancelThumb = nil
+	<-a.slots
+	a.mu.Unlock()
+}
+
+func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int64) {
+	thumb := r.PathValue("kind") == "thumb"
+	timeout := time.Duration(hi-lo+25) * time.Second
+	if thumb {
+		timeout = 8 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	var preempt context.CancelFunc
+	if thumb {
+		preempt = cancel
+	}
+	if !a.reserve(ctx, preempt) {
 		w.WriteHeader(429)
 		return
-	case <-ctx.Done():
-		return
 	}
+	defer a.release()
 	uri := fmt.Sprintf("rtsp://%s@%s:554/c%d/b%d/e%d/replay/s0/", url.UserPassword(a.cfg.Username, a.cfg.Password), a.cfg.Host, n, lo, min(hi+6, time.Now().Unix()))
-	args := strings.Fields("-nostdin -loglevel error -f concat -safe 0 -protocol_whitelist pipe,tcp,udp,rtp,rtsp -analyzeduration 200000 -probesize 128000 -i pipe:0 -map 0:v:0 -an -t")
-	args = append(args, strconv.FormatInt(hi-lo, 10))
-	args = append(args, strings.Fields("-vf scale=1280:-2 -c:v libx264 -threads 2 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 15 -bf 0 -maxrate 2200k -bufsize 2200k -movflags +empty_moov+default_base_moof+frag_keyframe -f mp4 pipe:1")...)
+	args := strings.Fields("-nostdin -loglevel error -f concat -safe 0 -protocol_whitelist pipe,tcp,udp,rtp,rtsp -analyzeduration 200000 -probesize 128000 -i pipe:0 -map 0:v:0 -an")
+	if thumb {
+		args = append(args, strings.Fields("-frames:v 1 -vf scale=192:-2 -threads 1 -q:v 5 -c:v mjpeg -f image2pipe pipe:1")...)
+	} else {
+		args = append(args, "-t", strconv.FormatInt(hi-lo, 10))
+		args = append(args, strings.Fields("-vf scale=1280:-2 -c:v libx264 -threads 2 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 15 -bf 0 -maxrate 2200k -bufsize 2200k -movflags +empty_moov+default_base_moof+frag_keyframe -frag_duration 250000 -flush_packets 1 -f mp4 pipe:1")...)
+
+	}
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	cmd.Stdin = strings.NewReader("ffconcat version 1.0\nfile '" + uri + "'\noption rtsp_transport tcp\noption timeout 7000000\n")
+	if thumb {
+		data, err := cmd.Output()
+		if err != nil || len(data) == 0 {
+			w.WriteHeader(502)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write(data)
+		return
+	}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		w.WriteHeader(502)
@@ -210,7 +272,7 @@ func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int
 		w.WriteHeader(502)
 		return
 	}
-	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(85 * time.Second))
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Accept-Ranges", "none")
 	if r.URL.Query().Get("download") == "1" {

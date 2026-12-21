@@ -43,6 +43,43 @@ def run(browser):
     print("Pause released all browser tracks")
 
 
+    if channel := os.getenv("PATIO_EVENT_CHANNEL"):
+        check_archive(page, channel)
+
+
+def check_archive(page, channel):
+    """Use a channel with recorded events today and a working replay endpoint."""
+    plays = []
+    page.on("request", lambda r: plays.append(monotonic())
+            if "/archive/play/" in r.url else None)
+    page.click("#archiveOpen")
+    page.select_option("#channel", channel)
+    page.locator("#events img.ready").first.wait_for()
+    start = monotonic()
+    page.locator("#events img.ready").first.click()
+    def wait_until(seconds):
+        deadline = monotonic() + 20
+        while monotonic() < deadline:
+            if page.locator("#recorded").evaluate("v => v.currentTime") > seconds:
+                return
+            page.wait_for_timeout(100)
+        raise AssertionError("Replay did not advance")
+
+    wait_until(0)
+    print(f"Event to playback: {monotonic() - start:.2f}s")
+    wait_until(6)
+    page.locator("#position").evaluate("""slider => {
+        slider.valueAsNumber -= 3;
+        slider.dispatchEvent(new Event('change'));
+    }""")
+    page.wait_for_timeout(500)
+    elapsed = page.locator("#recorded").evaluate("v => v.currentTime")
+    assert len(plays) == 1 and 1 < elapsed < 5, "Buffered rewind failed"
+    print("Buffered rewind reused the replay session")
+    page.click("#stopReplay")
+    page.click("#toLive")
+
+
 if __name__ == "__main__":
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=os.getenv("PATIO_BROWSER", "chrome"))

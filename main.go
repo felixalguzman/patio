@@ -158,7 +158,7 @@ func handler(key string, tls bool, cfg Config) http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if strings.HasPrefix(r.URL.Path, "/archive/") || r.URL.Path == "/session" || strings.HasPrefix(r.URL.Path, "/view/") {
 			c, e := r.Cookie("patio")
