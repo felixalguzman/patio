@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#101516" /><title>Patio · Cámaras</title>
+  <link rel="stylesheet" href="/style.css" />
+  <header>
+    <b
+      ><svg
+        viewBox="0 0 28 28"
+        width="28"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="3"
+      >
+        <path d="M3 13V4h9m4 0h9v9m0 3v9h-9m-4 0H3v-9" />
+        <circle cx="14" cy="14" r="4" /></svg
+      >Patio</b
+    ><time></time><button id="logout" hidden>Salir</button>
+  </header>
+  <form hidden>
+    <h1>Acceso a cámaras</h1>
+    <label
+      >Clave de Patio<input
+        type="password"
+        autocomplete="current-password"
+        required /></label
+    ><button>Entrar</button>
+    <p role="alert"></p>
+  </form>
+  <main hidden>
+    <nav>
+      <h1>Cámaras</h1>
+      <span id="count"></span><button id="pause">Pausar</button>
+    </nav>
+    <section></section>
+    <footer><span>WebRTC · Solo video</span><span id="metrics"></span></footer>
+  </main>
+  <dialog>
+    <nav>
+      <button id="back">‹ Volver</button><strong></strong
+      ><button id="quality">Usar SD</button><button id="full">Ampliar</button>
+    </nav>
+    <article></article>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</html>

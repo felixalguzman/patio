@@ -1,0 +1,15 @@
+private/
+dist/
+*.ffconcat
+*.pem
+key
+relay.yaml
+camera.json
+.env*
+*.log
+*.zip
+*.mp4
+*.ts
+__pycache__/
+.DS_Store
+/patio

@@ -1,0 +1,222 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+//go:embed web
+var files embed.FS
+
+type Camera struct {
+	Channel int    `json:"channel"`
+	Name    string `json:"name"`
+}
+type Config struct {
+	Host, Username, Password string
+	Cameras                  []Camera
+}
+
+func (c Config) validate() error {
+	if net.ParseIP(c.Host).To4() == nil || c.Password == "" || c.Username == "" || len(c.Cameras) == 0 {
+		return errors.New("supply an IPv4 address, credentials and cameras")
+	}
+	seen := map[int]bool{}
+	for _, cam := range c.Cameras {
+		if cam.Channel < 1 || cam.Channel > 64 || seen[cam.Channel] || strings.TrimSpace(cam.Name) == "" {
+			return errors.New("each camera needs a name and unique channel from 1 to 64")
+		}
+		seen[cam.Channel] = true
+	}
+	return nil
+}
+func allows(cams []Camera, id string) bool {
+	for _, cam := range cams {
+		if id == fmt.Sprint(cam.Channel, "sd") || id == fmt.Sprint(cam.Channel, "hd") {
+			return true
+		}
+	}
+	return false
+}
+func encoderFlags(mode string) (string, string, error) {
+	if mode == "" || mode == "cpu" {
+		return "", "-c:v libx264 -preset ultrafast -tune zerolatency -threads 2 -pix_fmt yuv420p", nil
+	}
+	return hardwareEncoder(mode)
+}
+func config(c Config) ([]byte, error) {
+	input, encoder, err := encoderFlags(os.Getenv("PATIO_ENCODER"))
+	if err != nil {
+		return nil, err
+	}
+	streams := map[string]string{}
+	for _, cam := range c.Cameras {
+		n := cam.Channel
+		for i, q := range []string{"hd", "sd"} {
+			id := fmt.Sprint(n, q)
+			u := fmt.Sprintf("rtsp://%s@%s:554/unicast/c%d/s%d/live", url.UserPassword(c.Username, c.Password), c.Host, n, i)
+			file := "source-" + id + ".ffconcat"
+			if err := os.WriteFile(file, []byte("ffconcat version 1.0\nfile '"+u+"'\noption rtsp_transport tcp\noption timeout 7000000\noption analyzeduration 150000\noption probesize 64000\n"), 0600); err != nil {
+				return nil, err
+			}
+			rate := "600k"
+			if q == "hd" {
+				rate = "4M"
+			}
+			streams[id] = "exec:ffmpeg -nostdin -hide_banner -loglevel error " + input + " -f concat -safe 0 -protocol_whitelist file,tcp,udp,rtp,rtsp -analyzeduration 150000 -probesize 64000 -i " + file + " -map 0:v:0 -an " + encoder + " -bf 0 -g 15 -b:v " + rate + " -f rtsp -rtsp_transport tcp {output}"
+
+		}
+	}
+	return json.Marshal(map[string]any{"api": map[string]any{"listen": "127.0.0.1:11984"}, "rtsp": map[string]string{"listen": "127.0.0.1:18554"}, "webrtc": map[string]any{"listen": ":18555", "ice_servers": []string{}}, "streams": streams, "log": map[string]string{"level": "error"}})
+}
+func handler(key string, tls bool, cams []Camera) http.Handler {
+	mux := http.NewServeMux()
+	assets, _ := fs.Sub(files, "web")
+	mux.Handle("GET /", http.FileServer(http.FS(assets)))
+	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Patio")), []byte(key)) != 1 {
+			w.WriteHeader(401)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "patio", Value: key, Path: "/", MaxAge: 2592000, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: tls})
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "patio", Path: "/", MaxAge: -1, Secure: tls, HttpOnly: true})
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("GET /session", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(cams)
+	})
+	mux.HandleFunc("POST /view/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !allows(cams, id) || r.Header.Get("Content-Type") != "application/sdp" {
+			w.WriteHeader(400)
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32768))
+		if err != nil || !strings.HasPrefix(string(body), "v=0") {
+			w.WriteHeader(400)
+			return
+		}
+		req, _ := http.NewRequestWithContext(r.Context(), "POST", "http://127.0.0.1:11984/api/webrtc?src="+id, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/sdp")
+		res, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		defer res.Body.Close()
+		if res.StatusCode/100 != 2 {
+			w.WriteHeader(502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/sdp")
+		io.Copy(w, io.LimitReader(res.Body, 65536))
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			w.WriteHeader(403)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.URL.Path == "/session" || strings.HasPrefix(r.URL.Path, "/view/") {
+			c, e := r.Cookie("patio")
+			if e != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(key)) != 1 {
+				w.WriteHeader(401)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+func main() {
+	addr := os.Getenv("PATIO_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8944"
+	}
+	h, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tls := !net.ParseIP(h).IsLoopback()
+	if tls && !net.ParseIP(h).IsPrivate() {
+		log.Fatal("Bind only to LAN or loopback")
+	}
+	b, err := os.ReadFile("key")
+	if os.IsNotExist(err) {
+		b = []byte(rand.Text())
+		err = os.WriteFile("key", b, 0600)
+	}
+	if err != nil || len(strings.TrimSpace(string(b))) < 24 {
+		log.Fatal("Invalid key")
+	}
+	var c Config
+	raw, e := os.ReadFile("camera.json")
+	if e != nil || json.Unmarshal(raw, &c) != nil {
+		log.Fatal("Invalid camera.json")
+	}
+	if e = c.validate(); e != nil {
+		log.Fatal(e)
+	}
+	if e = serve(addr, tls, strings.TrimSpace(string(b)), c); e != nil {
+		log.Fatal(e)
+	}
+}
+func serve(addr string, tls bool, key string, c Config) error {
+	for _, cam := range c.Cameras {
+		for _, q := range []string{"hd", "sd"} {
+			defer os.Remove(fmt.Sprint("source-", cam.Channel, q, ".ffconcat"))
+		}
+	}
+	conf, err := config(c)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile("relay.yaml", conf, 0600); err != nil {
+		return err
+	}
+	defer os.Remove("relay.yaml")
+
+	relay := exec.Command("./go2rtc", "-config", "relay.yaml")
+	relay.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err = relay.Start(); err != nil {
+		return err
+	}
+	defer syscall.Kill(-relay.Process.Pid, syscall.SIGTERM)
+	srv := http.Server{Addr: addr, Handler: handler(key, tls, c.Cameras), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sig)
+	go func() { <-sig; srv.Close() }()
+	go func() { relay.Wait(); srv.Close() }()
+	log.Print("Patio ", addr)
+	if tls {
+		err = srv.ListenAndServeTLS("cert.pem", "key.pem")
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
+}

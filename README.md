@@ -1,0 +1,56 @@
+# Patio
+
+A performance-first, live-only web viewer for Hiseeu recorders using the RTSP paths below. The interface is in Spanish. The host pulls HEVC from the NVR on demand, converts video to H.264 with FFmpeg, and shares each active stream through [go2rtc](https://github.com/AlexxIT/go2rtc) over WebRTC. Home Assistant is optional.
+
+- Multi-camera preview grid with a startup timer
+- Tap a camera for its main stream, switch between SD and HD, or go fullscreen
+- Pause or hide the page to close the viewer's connections
+- No audio, recording, AI, camera writes or analytics
+
+**Pilot for a trusted LAN.** Keep the NVR, relay and management ports off the public internet. This version uses a single access key. It does not implement individual family accounts, remote access or TURN.
+
+## Run locally
+
+Use x86-64 Linux or an Intel Mac, Go 1.25+, FFmpeg with libx264, curl and a browser with WebRTC H.264 support. The build script tests and compiles Patio and checks the SHA-256 of the downloaded [go2rtc 1.11.0 release](https://github.com/AlexxIT/go2rtc/releases/tag/v1.11.0). Review the scripts before running them.
+
+```sh
+git clone https://github.com/felixalguzman/patio.git
+cd patio
+sh build.sh
+mkdir -m 700 private
+install -m 600 camera.example.json private/camera.json
+```
+
+Edit `private/camera.json` locally. Use an IPv4 address and a view-only account where available. List each desired channel once, in display order, with a nonempty name. The sample uses a documentation address. Supported paths are `/unicast/cN/s1/live` for preview and `/unicast/cN/s0/live` for HD, on RTSP port 554. Check that your recorder uses these paths.
+
+```sh
+sh start.sh
+```
+
+Open http://127.0.0.1:8944 and enter the generated value from `private/key`. Keep it private. For a headless server, forward the web port over SSH from a client on the same LAN. WebRTC still needs a direct network path to the host. Stop with Ctrl-C. Never share the private directory, which includes credentials, keys and temporary stream files.
+
+## Video paths
+
+Set the mode before starting the server. There is no automatic hardware fallback. An unsupported mode can prevent playback.
+
+| PATIO_ENCODER | Target | Decoding / encoding |
+| --- | --- | --- |
+| cpu (default) | Linux or macOS | software / libx264 |
+| qsv | Intel Linux | HEVC Quick Sync / H.264 Quick Sync |
+| vaapi | Linux with supported drivers | VAAPI / H.264 VAAPI |
+| videotoolbox | Intel macOS | software HEVC / H.264 VideoToolbox |
+
+For example, `PATIO_ENCODER=qsv sh start.sh`. Linux GPU modes require access to /dev/dri/renderD128 and a compatible FFmpeg on PATH. Use a non-root account. The QSV and VideoToolbox paths assume HEVC input. Hardware paths are experimental. Test in the intended user session before setting up unattended hosting.
+
+## Performance checks
+
+Run `go test ./...` for offline tests. With Chrome and Python Playwright installed, run `python3 check.py` from the repository while Patio is running locally. The browser opens all configured cameras and the first main stream. The page reports time from starting the connections to detecting playback. The script also includes login and UI overhead. Neither measures scene-to-screen latency.
+
+In a short Intel Linux Quick Sync pilot, five grid opens reached six playing 640×360 previews in 1.1–1.2 seconds on the in-app timer. Switching to a 2304×1296 stream took 0.80–1.32 seconds including browser interaction. Some browser frames dropped. Results will vary with keyframe interval, network conditions, hardware and other workloads. Sustained performance during simultaneous media transcoding remains unverified.
+
+## Network boundaries
+
+- The UI defaults to loopback. To serve a trusted LAN directly, provide a browser-trusted certificate and matching private key as private/cert.pem and private/key.pem. Set PATIO_ADDR to a specific private IP and port. The browser must trust that address. Keep the host firewall limited to trusted clients.
+- The relay API and RTSP listeners use loopback ports 11984 and 18554. Local users can reach them. Use a trusted host. WebRTC media uses TCP and UDP 18555 on the host interfaces.
+- To revoke pilot sessions, stop Patio, remove private/key and restart. Browser sign-out only clears the current cookie. A shared access key is unsuitable for individually revocable family access.
+- For planned family access, see [Access design](ACCESS.md).
