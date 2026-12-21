@@ -1,3 +1,4 @@
+import { setupArchive, openArchive, closeArchive } from "./archive.js";
 const $ = (s) => document.querySelector(s);
 let cameras = [],
   tiles = [];
@@ -220,6 +221,7 @@ window.addEventListener("pagehide", () => {
 });
 window.addEventListener("pageshow", refresh);
 function show(ok) {
+  if (!ok) closeArchive();
   main.hidden = $("#logout").hidden = !ok;
   form.hidden = ok;
   refresh();
@@ -244,7 +246,19 @@ async function init() {
   if (r.ok) {
     cameras = (await r.json()).map((c) => [c.channel, c.name]);
     build();
+    setupArchive(cameras, () => {
+      main.hidden = false;
+      refresh();
+    });
   }
   show(r.ok);
 }
 init();
+function browse(n) {
+  main.hidden = true;
+  if (dialog.open) dialog.close();
+  refresh();
+  openArchive(n);
+}
+$("#archiveOpen").onclick = () => browse();
+$("#historyOpen").onclick = () => browse(selected);

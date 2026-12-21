@@ -6,6 +6,7 @@
   />
   <meta name="theme-color" content="#101516" /><title>Patio · Cámaras</title>
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/archive.css" />
   <header>
     <b
       ><svg
@@ -33,14 +34,70 @@
   <main hidden>
     <nav>
       <h1>Cámaras</h1>
-      <span id="count"></span><button id="pause">Pausar</button>
+      <span id="count"></span><button id="archiveOpen">Grabaciones</button
+      ><button id="pause">Pausar</button>
     </nav>
     <section></section>
     <footer><span>WebRTC · Solo video</span><span id="metrics"></span></footer>
   </main>
+  <div id="archive" hidden>
+    <nav>
+      <button id="toLive">‹ En vivo</button>
+      <h1>Grabaciones</h1>
+    </nav>
+    <div class="tools">
+      <select id="channel" aria-label="Cámara"></select>
+      <input type="date" id="day" aria-label="Fecha" />
+      <input type="time" id="clock" step="1" aria-label="Hora" />
+      <button id="jump">Reproducir</button>
+      <button id="reload" aria-label="Actualizar índice">↻</button>
+    </div>
+    <div class="workspace">
+      <div class="player">
+        <figure>
+          <video id="recorded" playsinline muted controls preload="none"></video
+          ><em id="message" role="status"></em>
+        </figure>
+        <div class="strip">
+          <div id="rail">
+            <div id="bands"></div>
+            <div id="marks"></div>
+            <input
+              type="range"
+              id="position"
+              min="0"
+              step="1"
+              aria-label="Hora de grabación"
+            />
+          </div>
+          <div class="ticks">
+            <span>00:00</span><span>06:00</span><span>12:00</span
+            ><span>18:00</span><span>24:00</span>
+          </div>
+          <div class="legend">
+            <span>Grabado</span><span>Sin registro</span><span>Evento</span>
+          </div>
+        </div>
+        <div class="transport">
+          <button id="earlier">−1 min</button><output id="current"></output
+          ><button id="later">+1 min</button
+          ><button id="download" disabled>Descargar clip</button>
+        </div>
+      </div>
+      <aside>
+        <div class="eventHead">
+          <strong>Eventos</strong><span id="total"></span>
+        </div>
+        <select id="filter" aria-label="Tipo de evento"></select>
+        <p id="notice" role="status"></p>
+        <div id="events"></div>
+      </aside>
+    </div>
+  </div>
   <dialog>
     <nav>
       <button id="back">‹ Volver</button><strong></strong
+      ><button id="historyOpen">Grabaciones</button
       ><button id="quality">Usar SD</button><button id="full">Ampliar</button>
     </nav>
     <article></article>

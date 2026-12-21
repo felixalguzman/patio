@@ -10,7 +10,7 @@ import (
 
 func TestViewer(t *testing.T) {
 	cams := []Camera{{2, "Sample"}}
-	h := handler(strings.Repeat("x", 30), true, cams)
+	h := handler(strings.Repeat("x", 30), true, Config{Cameras: cams})
 	for _, path := range []string{"/view/2sd", "/session", "/camera.json", "/key", "/relay.yaml", "/api/streams"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", path, nil)
@@ -57,7 +57,7 @@ func TestCameraConfig(t *testing.T) {
 }
 func TestPrivateSession(t *testing.T) {
 	key := strings.Repeat("x", 32)
-	h := handler(key, false, []Camera{{1, "Sample"}})
+	h := handler(key, false, Config{Cameras: []Camera{{1, "Sample"}}})
 	for _, tc := range []struct {
 		path, method string
 		auth         bool

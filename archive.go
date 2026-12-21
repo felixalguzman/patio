@@ -1,0 +1,224 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/icholy/digest"
+)
+
+type interval struct {
+	Begin, End int64
+	RecordType int
+}
+type timeline struct {
+	Coverage          [][2]int64            `json:"coverage"`
+	Tags              map[string][][2]int64 `json:"tags"`
+	PeopleUnavailable bool                  `json:"peopleUnavailable"`
+}
+type archive struct {
+	cfg      Config
+	client   *http.Client
+	slots    chan struct{}
+	searches chan struct{}
+}
+
+func newArchive(c Config) *archive {
+	transport := &digest.Transport{Username: c.Username, Password: c.Password, Transport: &http.Transport{MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second}}
+	return &archive{cfg: c, slots: make(chan struct{}, 1), searches: make(chan struct{}, 1), client: &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func (a *archive) records(ctx context.Context, n int, lo, hi int64, people bool, depth int) ([]interval, error) {
+	path := fmt.Sprintf("Media/Video/Streams/0/Records?Begin=%d&End=%d&Limit=100&Offset=0", lo, hi)
+	if people {
+		path = fmt.Sprintf("Media/Private/Record/Target?Begin=%d&End=%d&Types=8", lo, hi)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://%s/LAPI/V1.0/Channels/%d/%s", a.cfg.Host, n, path), nil)
+	if err != nil {
+		return nil, err
+	}
+	r, err := a.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		Response struct {
+			ResponseCode *int
+			Data         struct {
+				Nums        *int
+				RecordInfos []interval
+			}
+		}
+	}
+	err = json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&body)
+	r.Body.Close()
+	d := body.Response.Data
+	if err != nil || r.StatusCode != 200 || body.Response.ResponseCode == nil || *body.Response.ResponseCode != 0 || d.Nums == nil || *d.Nums != len(d.RecordInfos) {
+		return nil, errors.New("incomplete index")
+	}
+	// Some recorders ignore pagination. Bisect a full page and clip both halves.
+	if len(d.RecordInfos) >= 100 {
+		if depth >= 7 || hi-lo < 2 {
+			return nil, errors.New("too many segments")
+		}
+		mid := (lo + hi) / 2
+		left, e := a.records(ctx, n, lo, mid, people, depth+1)
+		if e != nil {
+			return nil, e
+		}
+		right, e := a.records(ctx, n, mid+1, hi, people, depth+1)
+		return append(left, right...), e
+	}
+	var out []interval
+	for _, v := range d.RecordInfos {
+		if v.Begin <= 0 || v.End < v.Begin || v.Begin > hi || v.End < lo {
+			continue
+		}
+		if people {
+			// The pedestrian index timestamps the detection at the end of its interval.
+			if v.End < lo || v.End > hi {
+				continue
+			}
+			v.Begin = v.End
+		} else {
+			v.Begin = max(v.Begin, lo)
+			v.End = min(v.End, hi)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+func merge(spans [][2]int64, gap int64) [][2]int64 {
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	out := spans[:0]
+	for _, v := range spans {
+		if l := len(out); l > 0 && v[0] <= out[l-1][1]+gap {
+			out[l-1][1] = max(v[1], out[l-1][1])
+		} else {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+func buildTimeline(rows, people []interval) timeline {
+	result := timeline{Coverage: [][2]int64{}, Tags: map[string][][2]int64{}}
+	masks := map[string]int{"motion": 4, "alarm": 8, "loss": 16, "audio": 32, "face": 256, "line": 512, "intrusion": 1024}
+	for _, row := range rows {
+		v := [2]int64{row.Begin, row.End}
+		result.Coverage = append(result.Coverage, v)
+		for k, m := range masks {
+			if row.RecordType&m != 0 {
+				result.Tags[k] = append(result.Tags[k], v)
+			}
+		}
+	}
+	result.Coverage = merge(result.Coverage, 1)
+	for _, row := range people {
+		result.Tags["person"] = append(result.Tags["person"], [2]int64{row.End, row.End})
+	}
+	for k, spans := range result.Tags {
+		gap := int64(1)
+		if k == "person" {
+			gap = 0
+		}
+		result.Tags[k] = merge(spans, gap)
+	}
+	return result
+}
+func (a *archive) query(w http.ResponseWriter, r *http.Request) {
+	n, e := strconv.Atoi(r.PathValue("channel"))
+	lo, e1 := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+	hi, e2 := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
+	now := time.Now().Unix()
+	if e != nil || !allows(a.cfg.Cameras, fmt.Sprint(n, "hd")) || e1 != nil || e2 != nil || lo <= 0 || lo >= now || hi <= lo || hi-lo > 25*3600 {
+		w.WriteHeader(400)
+		return
+	}
+	hi = min(hi, now)
+	if r.PathValue("kind") == "clip" {
+		if hi-lo > 60 {
+			w.WriteHeader(400)
+			return
+		}
+		a.clip(w, r, n, lo, hi)
+		return
+	}
+	if r.PathValue("kind") != "day" {
+		w.WriteHeader(404)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	select {
+	case a.searches <- struct{}{}:
+		defer func() { <-a.searches }()
+	case <-ctx.Done():
+		w.WriteHeader(503)
+		return
+	}
+	rows, err := a.records(ctx, n, lo, hi, false, 0)
+	if err != nil {
+		w.WriteHeader(502)
+		return
+	}
+	people, err := a.records(ctx, n, lo, hi, true, 0)
+	result := buildTimeline(rows, people)
+	result.PeopleUnavailable = err != nil
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+
+func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int64) {
+	ctx, cancel := context.WithTimeout(r.Context(), 85*time.Second)
+	defer cancel()
+	// Allow a moment for the preceding FFmpeg process to exit after a seek.
+	select {
+	case a.slots <- struct{}{}:
+		defer func() { <-a.slots }()
+	case <-time.After(2 * time.Second):
+		w.WriteHeader(429)
+		return
+	case <-ctx.Done():
+		return
+	}
+	uri := fmt.Sprintf("rtsp://%s@%s:554/c%d/b%d/e%d/replay/s0/", url.UserPassword(a.cfg.Username, a.cfg.Password), a.cfg.Host, n, lo, min(hi+6, time.Now().Unix()))
+	args := strings.Fields("-nostdin -loglevel error -f concat -safe 0 -protocol_whitelist pipe,tcp,udp,rtp,rtsp -analyzeduration 200000 -probesize 128000 -i pipe:0 -map 0:v:0 -an -t")
+	args = append(args, strconv.FormatInt(hi-lo, 10))
+	args = append(args, strings.Fields("-vf scale=1280:-2 -c:v libx264 -threads 2 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 15 -bf 0 -maxrate 2200k -bufsize 2200k -movflags +empty_moov+default_base_moof+frag_keyframe -f mp4 pipe:1")...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd.Stdin = strings.NewReader("ffconcat version 1.0\nfile '" + uri + "'\noption rtsp_transport tcp\noption timeout 7000000\n")
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		w.WriteHeader(502)
+		return
+	}
+	defer cmd.Wait()
+	defer cancel()
+	buf := make([]byte, 32768)
+	count, err := pipe.Read(buf)
+	if err != nil || count == 0 {
+		w.WriteHeader(502)
+		return
+	}
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(85 * time.Second))
+	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Accept-Ranges", "none")
+	if r.URL.Query().Get("download") == "1" {
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=patio-%d-%d.mp4", n, lo))
+	}
+	if _, err = w.Write(buf[:count]); err != nil {
+		return
+	}
+	http.NewResponseController(w).Flush()
+	io.Copy(w, pipe)
+}

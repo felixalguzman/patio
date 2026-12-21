@@ -1,11 +1,12 @@
 # Patio
 
-A performance-first, live-only web viewer for Hiseeu recorders using the RTSP paths below. The interface is in Spanish. The host pulls HEVC from the NVR on demand, converts video to H.264 with FFmpeg, and shares each active stream through [go2rtc](https://github.com/AlexxIT/go2rtc) over WebRTC. Home Assistant is optional.
+A performance-first live and recorded video viewer for Hiseeu recorders using the RTSP paths below. The interface is in Spanish. The host pulls HEVC from the NVR on demand, converts video to H.264 with FFmpeg, and shares each active stream through [go2rtc](https://github.com/AlexxIT/go2rtc) over WebRTC. Home Assistant is optional.
 
 - Multi-camera preview grid with a startup timer
 - Tap a camera for its main stream, switch between SD and HD, or go fullscreen
 - Pause or hide the page to close the viewer's connections
-- No audio, recording, AI, camera writes or analytics
+- Browse recorder footage by camera and local date, jump to native events and download short MP4 clips
+- No audio, duplicate archive, local AI, camera writes or analytics
 
 **Pilot for a trusted LAN.** Keep the NVR, relay and management ports off the public internet. This version uses a single access key. It does not implement individual family accounts, remote access or TURN.
 
@@ -28,6 +29,16 @@ sh start.sh
 ```
 
 Open http://127.0.0.1:8944 and enter the generated value from `private/key`. Keep it private. For a headless server, forward the web port over SSH from a client on the same LAN. WebRTC still needs a direct network path to the host. Stop with Ctrl-C. Never share the private directory, which includes credentials, keys and temporary stream files.
+
+## Recording playback
+
+Choose **Grabaciones** from the grid or from an open camera. Choose the camera and date in your browser’s local time. Select a time on the timeline or enter a precise time and press **Reproducir**. Changing cameras during playback requests the same time on the new channel. Use the one-minute controls to step through recordings.
+
+Green bands show coverage reported by the NVR. An empty band can also mean missing index data. You can still try playing that time. Colored markers and the event list use native recorder tags. Click an event for up to 10 seconds of lead-in where footage exists. The person filter queries the separate pedestrian index. A channel using only Home Assistant detections may show no native person events. No new detections are generated.
+
+The recorder needs compatible HTTP Digest LAPI endpoints on port 80 and RTSP replay on port 554. Give the configured account read access to the recording index and replay. **Anyone with the Patio key can view and download accessible recordings for the configured channels.** Rotate the key before upgrading if it was previously shared for live-only viewing.
+
+The player streams one silent H.264 MP4 clip at a time, up to 60 seconds, using software encoding at 1280 pixels wide. Scrubbing the day timeline requests a new clip. Native player seeking depends on buffered data. **Descargar clip** stops playback and requests that clip again at playback speed. A download occupies the playback slot until it completes. The original footage stays on the recorder. Clip timing may vary with NVR keyframes. Archive availability depends on firmware, retention, permissions and the camera assigned to that channel at the time.
 
 ## Video paths
 

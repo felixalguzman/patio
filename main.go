@@ -104,8 +104,10 @@ func config(c Config) ([]byte, error) {
 	}
 	return json.Marshal(map[string]any{"api": map[string]any{"listen": "127.0.0.1:11984"}, "rtsp": map[string]string{"listen": "127.0.0.1:18554"}, "webrtc": map[string]any{"listen": ":18555", "ice_servers": []string{}}, "preload": preload, "streams": streams, "log": map[string]string{"level": "error"}})
 }
-func handler(key string, tls bool, cams []Camera) http.Handler {
+func handler(key string, tls bool, cfg Config) http.Handler {
+	cams := cfg.Cameras
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /archive/{kind}/{channel}", newArchive(cfg).query)
 	assets, _ := fs.Sub(files, "web")
 	mux.Handle("GET /", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
@@ -158,7 +160,7 @@ func handler(key string, tls bool, cams []Camera) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if r.URL.Path == "/session" || strings.HasPrefix(r.URL.Path, "/view/") {
+		if strings.HasPrefix(r.URL.Path, "/archive/") || r.URL.Path == "/session" || strings.HasPrefix(r.URL.Path, "/view/") {
 			c, e := r.Cookie("patio")
 			if e != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(key)) != 1 {
 				w.WriteHeader(401)
@@ -222,7 +224,7 @@ func serve(addr string, tls bool, key string, c Config) error {
 		return err
 	}
 	defer syscall.Kill(-relay.Process.Pid, syscall.SIGTERM)
-	srv := http.Server{Addr: addr, Handler: handler(key, tls, c.Cameras), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second}
+	srv := http.Server{Addr: addr, Handler: handler(key, tls, c), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
