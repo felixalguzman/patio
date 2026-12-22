@@ -253,6 +253,8 @@ function events() {
     button.style.setProperty("--tag", color);
     const img = document.createElement("img");
     img.alt = "";
+    img.width = 80;
+    img.height = 45;
     img.dataset.url =
       "/archive/thumb/" + channel.value + "?from=" + t + "&to=" + (t + 3);
     const detail = document.createElement("span");

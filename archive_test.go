@@ -24,7 +24,7 @@ func TestTimeline(t *testing.T) {
 
 func TestArchiveAuthorizationAndBounds(t *testing.T) {
 	key := strings.Repeat("a", 32)
-	h := handler(key, false, Config{Cameras: []Camera{{2, "Test"}}})
+	h := handler(key, false, Config{Cameras: []Camera{{Channel: 2, Name: "Test"}}})
 	for _, test := range []struct {
 		path   string
 		auth   bool
@@ -70,7 +70,7 @@ func TestArchiveSplitAndUnavailablePeople(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"Response": map[string]any{"ResponseCode": 0, "Data": map[string]any{"Nums": len(rows), "RecordInfos": rows}}})
 	}))
 	defer server.Close()
-	a := newArchive(Config{Host: strings.TrimPrefix(server.URL, "http://"), Cameras: []Camera{{2, "Test"}}})
+	a := newArchive(Config{Host: strings.TrimPrefix(server.URL, "http://"), Cameras: []Camera{{Channel: 2, Name: "Test"}}})
 	r := httptest.NewRequest("GET", "/?from=10&to=200", nil)
 	r.SetPathValue("channel", "2")
 	r.SetPathValue("kind", "day")

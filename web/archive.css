@@ -229,15 +229,6 @@ button:disabled {
     gap: 10px;
     font-size: 11px;
   }
-  #archiveOpen {
-    margin-left: auto;
-  }
-  #pause {
-    margin-left: 0;
-  }
-  main nav {
-    flex-wrap: wrap;
-  }
 }
 #marks div {
   z-index: 1;
@@ -264,4 +255,15 @@ button:disabled {
 #events button {
   padding: 9px 4px;
   gap: 9px;
+}
+#download:disabled,
+#stopReplay:disabled {
+  display: none;
+}
+#events button {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+#events img {
+  height: 45px;
 }

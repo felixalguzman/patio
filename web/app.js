@@ -10,12 +10,31 @@ let releaseGrid,
 let paused = false,
   selected,
   hd = true;
-const clock = () =>
-  ($("time").textContent = new Date().toLocaleTimeString("es-DO", {
-    hour12: false,
-  }));
-clock();
-setInterval(clock, 1000);
+// Native disclosure controls support keyboard and touch without a menu library.
+const menus = [...document.querySelectorAll("details")];
+function dismiss(menu) {
+  menu.open = false;
+  menu.querySelector("summary").focus();
+}
+document.addEventListener("click", (event) => {
+  for (const menu of menus) {
+    if (!menu.contains(event.target)) menu.open = false;
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const open = menus.find((menu) => menu.open);
+  if (open) {
+    event.preventDefault();
+    dismiss(open);
+  }
+});
+for (const menu of menus) {
+  menu.addEventListener("focusout", (event) => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget))
+      menu.open = false;
+  });
+}
 
 function status() {
   const playing = tiles.filter((t) => t.el.classList.contains("live"));
@@ -37,6 +56,7 @@ function player(el) {
     hint = el.querySelector("em");
   const item = { el, video, startup: 0 };
   let pc, abort, timer, retry, source, frame;
+  let failures = 0;
   function clearPreview() {
     const preview = el.querySelector(".preview");
     if (preview) {
@@ -88,28 +108,48 @@ function player(el) {
       if (pc !== conn) return;
       close();
       hint.textContent = "Reconectando…";
-      retry = setTimeout(() => start(id), 3500 + Math.random() * 1800);
+      // Recover an isolated failure promptly, then back off during an outage.
+      const delay = Math.min(8000, 300 * 2 ** Math.min(failures++, 5));
+      retry = setTimeout(() => start(id), delay * (1 + Math.random() * 0.4));
     }
+    let liveSince = 0;
     function firstFrame() {
       if (pc !== conn || el.classList.contains("live")) return;
       clearPreview();
       progress = performance.now();
+      liveSince = progress;
       item.startup = progress - started;
       el.classList.add("live");
       hint.textContent = "";
       status();
     }
     timer = setInterval(() => {
-      if (video.currentTime > last && video.readyState >= 2) {
-        last = video.currentTime;
+      if (
+        conn.connectionState === "closed" ||
+        conn.connectionState === "failed"
+      ) {
+        fail();
+        return;
+      }
+      // The media clock can continue advancing after the remote track stalls.
+      const count =
+        video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
+      if (count > last && video.readyState >= 2) {
+        last = count;
         progress = performance.now();
         if (!video.requestVideoFrameCallback) firstFrame();
+        if (liveSince && progress - liveSince > 5000) failures = 0;
       } else if (performance.now() - progress > (last ? 5000 : 14000)) fail();
     }, 500);
     conn.onconnectionstatechange = () => {
-      if (conn.connectionState === "failed") fail();
+      if (
+        conn.connectionState === "failed" ||
+        conn.connectionState === "closed"
+      )
+        fail();
     };
     conn.ontrack = (e) => {
+      e.track.addEventListener("ended", fail, { once: true });
       if (pc === conn) {
         try {
           if ("jitterBufferTarget" in e.receiver)
@@ -153,31 +193,73 @@ function player(el) {
   }
   item.set = (id) => {
     if (id !== source) {
+      failures = 0;
       source = id;
       start(id);
     }
   };
   return item;
 }
+// Only change presentation. The stream and any recorder overlays stay intact.
+const orientations = new Map();
+function storageKey(n) {
+  return "patio.live.orientation." + n;
+}
+function initializeOrientation(camera) {
+  let value = camera.mirror ? 1 : 0;
+  try {
+    const saved = localStorage.getItem(storageKey(camera.channel));
+    if (saved !== null && /^[0-3]$/.test(saved)) value = Number(saved);
+  } catch {
+    /* Storage is optional in private browsing. */
+  }
+  orientations.set(camera.channel, value);
+  return [camera.channel, camera.name];
+}
+function orient(el, n) {
+  const value = orientations.get(n);
+  el.classList.toggle("mirror", Boolean(value & 1));
+  el.classList.toggle("rotate", Boolean(value & 2));
+  if (el === focusPlayer.el) {
+    $("#mirror").setAttribute("aria-pressed", String(Boolean(value & 1)));
+    $("#rotate").setAttribute("aria-pressed", String(Boolean(value & 2)));
+  }
+}
+function toggleOrientation(bit) {
+  const value = orientations.get(selected) ^ bit;
+  orientations.set(selected, value);
+  try {
+    localStorage.setItem(storageKey(selected), String(value));
+  } catch {
+    /* In-memory only. */
+  }
+  orient(focusPlayer.el, selected);
+  orient(tiles[cameras.findIndex(([n]) => n === selected)].el, selected);
+}
+$("#mirror").onclick = () => toggleOrientation(1);
+$("#rotate").onclick = () => toggleOrientation(2);
 function build() {
   tiles = cameras.map(([n, label]) => {
     const el = document.createElement("button");
     el.className = "tile";
+    orient(el, n);
     el.innerHTML =
       '<div class="caption"><i></i><span></span><small></small></div>';
     el.querySelector("span").textContent = label;
-    el.querySelector("small").textContent = "Canal " + n + " ↗";
+    el.querySelector("small").textContent = String(n).padStart(2, "0");
     $("section").append(el);
     el.onclick = () => {
       selected = n;
+      orient(focusPlayer.el, n);
       hd = true;
-      $("strong").textContent = label;
+      $("#cameraTitle").textContent = label;
       clearTimeout(releaseGrid);
       keepGrid = true;
       releaseGrid = setTimeout(() => {
         keepGrid = false;
         refresh();
       }, 15000);
+      $("#cameraOptions").open = false;
       dialog.showModal();
       refresh();
       focusPlayer.preview(el.querySelector("video").srcObject);
@@ -192,8 +274,14 @@ function refresh() {
     t.set(active && (!dialog.open || keepGrid) ? cameras[i][0] + "sd" : null),
   );
   focusPlayer.set(active && dialog.open ? selected + (hd ? "hd" : "sd") : null);
-  $("#quality").textContent = hd ? "Usar SD" : "Usar HD";
-  $("#pause").textContent = paused ? "Reanudar" : "Pausar";
+  $("#quality").textContent = hd ? "Usar calidad SD" : "Usar calidad HD";
+  $("#liveActions").hidden = main.hidden;
+  $("#pause").title = paused ? "Reanudar" : "Pausar";
+  $("#pause").setAttribute("aria-label", $("#pause").title);
+  $("#pause path").setAttribute(
+    "d",
+    paused ? "M6 5l12 7-12 7z" : "M8 5v14M16 5v14",
+  );
   status();
 }
 $("#pause").onclick = () => {
@@ -202,17 +290,20 @@ $("#pause").onclick = () => {
 };
 $("#back").onclick = () => dialog.close();
 dialog.onclose = () => {
+  $("#cameraOptions").open = false;
   clearTimeout(releaseGrid);
   keepGrid = false;
   refresh();
 };
 $("#quality").onclick = () => {
+  dismiss($("#cameraOptions"));
   hd = !hd;
   refresh();
 };
 $("#full").onclick = () => {
   const v = $("article .preview") || $("article video");
-  if (v.requestFullscreen) v.requestFullscreen();
+  const figure = $("article figure");
+  if (figure.requestFullscreen) figure.requestFullscreen();
   else v.webkitEnterFullscreen?.();
 };
 document.addEventListener("visibilitychange", refresh);
@@ -222,7 +313,7 @@ window.addEventListener("pagehide", () => {
 window.addEventListener("pageshow", refresh);
 function show(ok) {
   if (!ok) closeArchive();
-  main.hidden = $("#logout").hidden = !ok;
+  main.hidden = $("#account").hidden = !ok;
   form.hidden = ok;
   refresh();
 }
@@ -244,7 +335,7 @@ $("#logout").onclick = async () => {
 async function init() {
   const r = await fetch("/session");
   if (r.ok) {
-    cameras = (await r.json()).map((c) => [c.channel, c.name]);
+    cameras = (await r.json()).map(initializeOrientation);
     build();
     setupArchive(cameras, () => {
       main.hidden = false;

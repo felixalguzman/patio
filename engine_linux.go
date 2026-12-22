@@ -3,9 +3,23 @@
 package main
 
 /*
-#cgo pkg-config: gstreamer-app-1.0
+#cgo pkg-config: gstreamer-app-1.0 gstreamer-video-1.0
 #include <gst/app/gstappsink.h>
+#include <gst/video/video-event.h>
 #include <stdlib.h>
+
+// Only address our local encoder. Never forward keyframe requests to a camera.
+static void request_keyframe(GstElement *pipeline) {
+ GstElement *encoder = gst_bin_get_by_name(GST_BIN(pipeline), "localencoder");
+ if(!encoder) return;
+ GstPad *pad = gst_element_get_static_pad(encoder, "sink");
+ if(pad) {
+   gst_pad_send_event(pad, gst_video_event_new_downstream_force_key_unit(
+     GST_CLOCK_TIME_NONE, GST_CLOCK_TIME_NONE, GST_CLOCK_TIME_NONE, TRUE, 0));
+   gst_object_unref(pad);
+ }
+ gst_object_unref(encoder);
+}
 
 static GstElement *start_pipeline(char *description, char *location, char *user, char *password) {
  GError *error = NULL;
@@ -51,6 +65,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -66,6 +81,7 @@ type feed struct {
 	track  *webrtc.TrackLocalStaticSample
 	cancel context.CancelFunc
 	refs   int
+	join   atomic.Bool
 }
 type engine struct {
 	cfg         Config
@@ -86,7 +102,7 @@ func pipeline(hd, copyOnly bool) string {
 	if hd {
 		rate = 4000
 	}
-	return src + "H265 ! rtph265depay ! h265parse ! vah265dec ! video/x-raw(memory:VAMemory),format=NV12 ! " + fmt.Sprintf("vah264enc b-frames=0 key-int-max=15 bitrate=%d ! video/x-h264,profile=constrained-baseline", rate) + sink
+	return src + "H265 ! rtph265depay ! h265parse ! vah265dec ! video/x-raw(memory:VAMemory),format=NV12 ! " + fmt.Sprintf("vah264enc name=localencoder b-frames=0 key-int-max=15 bitrate=%d ! video/x-h264,profile=constrained-baseline", rate) + sink
 }
 
 // WriteSample advances the *next* RTP timestamp. A single late camera
@@ -152,12 +168,17 @@ func (e *engine) pump(ctx context.Context, id string, f *feed) {
 		clock := newCadence(fps)
 		var pts C.guint64
 		last := time.Now()
+		var forced time.Time
 		for ctx.Err() == nil && time.Since(last) < 6*time.Second {
 			n := int(C.pull(sink, unsafe.Pointer(&data[0]), C.gsize(len(data)), &pts))
 			if n == 0 || n > len(data) {
 				continue
 			}
 			last = time.Now()
+			if !e.passthrough[id] && last.Sub(forced) >= 400*time.Millisecond && f.join.Swap(false) {
+				C.request_keyframe(p)
+				forced = last
+			}
 			period := clock.step(uint64(pts))
 			f.track.WriteSample(media.Sample{Data: data[:n], Duration: period})
 		}
@@ -209,6 +230,7 @@ func (e *engine) offer(w http.ResponseWriter, r *http.Request, id string, sdp []
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		switch s {
 		case webrtc.PeerConnectionStateConnected:
+			f.join.Store(true)
 			ready()
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateDisconnected, webrtc.PeerConnectionStateClosed:
 			go closePeer()

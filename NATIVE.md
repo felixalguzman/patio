@@ -6,7 +6,7 @@ Only a loopback listener and loopback ICE candidates are enabled. Keep the norma
 
 ## Run
 
-Use the same private configuration as the normal build. Install a C compiler, pkg-config, Go, GStreamer development files including gstreamer-app-1.0, RTSP, RTP, codec parser and VA plugins, and a compatible VA driver. Check the plugins on the host.
+Use the same private configuration as the normal build. Install a C compiler, pkg-config, Go, GStreamer development files including gstreamer-app-1.0 and gstreamer-video-1.0, RTSP, RTP, codec parser and VA plugins, and a compatible VA driver. Check the plugins on the host.
 
 ```sh
 for plugin in rtspsrc rtph265depay rtph264depay h265parse h264parse vah265dec vah264enc appsink; do
@@ -58,3 +58,39 @@ Increasing the receiver buffer to 250 ms still produced 19 and 20 presentation d
 The freeze in the second revised run lasted 0.26 s. Individual runs vary with source activity and browser scheduling. Presentation drops, freezes and packet loss are separate counters. A low drop count cannot establish uninterrupted video or guarantee the same performance on other hardware.
 
 A separate 60-second validation on the updated local pilot recorded 5,321 frames with zero presentation drops, WebRTC drops, lost packets or freezes. Grid startup was 933 ms. The receiver averaged 82.6 ms in its jitter buffer. Server CPU averaged 9.0% of one core with 77.6 MiB PSS. Five previews delivered 15 fps and one delivered 10 fps.
+
+## Stability and recovery checks
+
+Use a trusted **idle** local native pilot with Chrome, Python, psutil and Playwright installed. Replace `PID` with its process ID. Run the two commands separately. Both read `private/key` by default. Set `PATIO_KEY_FILE` to a local path when the key lives outside the repository.
+
+```sh
+python scenarios.py 8955 PID --joins 3
+PATIO_SAMPLE_SECONDS=1800 python compare.py 8955:PID
+```
+
+The scenario test measures first load, additional viewers, HD and SD switching, recovery and release of recorder inputs. It expects a higher resolution for HD and a direct connection to the recorder on TCP 554. One fault closes a test peer and another detaches one player while its connection remains open. Neither interrupts camera power or recording. The receive-to-display metric uses browser frame metadata and excludes the upstream path. A synchronized physical reference in view is needed to quantify scene-to-screen delay.
+
+The sustained test prints a checkpoint every 30 seconds and reports dropped frames per preview. A reconnect can reset browser counters, so it invalidates the final aggregate. Inspect the checkpoints for changes in the live and peer counts. Compare steady-state memory after warmup and check freezes independently of presentation drops.
+
+On a viewer join, the native engine requests a keyframe from the local VA encoder. Requests are coalesced per feed and limited to one every 400 ms. Passthrough sources continue to depend on the camera’s own keyframes. The browser checks for decoded frame progress and retries a closed connection quickly, with increasing delays during a sustained outage.
+
+### Extended validation with shared viewing and recovery changes
+
+The revised viewer completed 1,800 seconds on the Linux Radeon test host with six previews. Another viewer was active on a separate pilot on the same machine. The measurements below use Chrome and the native process under test. The earlier interrupted run is excluded.
+
+| Measurement | Result |
+|---|---:|
+| Login to full grid | 921 ms |
+| Connected previews at all 60 checkpoints | 6 |
+| Reconnects | 0 |
+| Presentation drops | 7 of 152,867 (0.005%) |
+| WebRTC drops / packets lost | 0 / 0 |
+| Freeze count / cumulative duration across tracks | 20 / 5.95 s |
+| Mean jitter buffer | 74.7 ms |
+| Process CPU, percent of one logical core | 9.23% |
+| Mean process PSS | 96.85 MiB |
+| Host GPU busy / package sensor | 60.25% / 14.44 W |
+
+Five-minute PSS averages rose from 88.7 to 94.9, 97.8, 99.4, 100.6 and 102.0 MiB. Growth slowed but the run cannot establish a memory ceiling. The GPU and power figures include other host activity.
+
+A separate scenario test on the revised build opened the first grid in 916 ms. Three additional grid opens took 321, 325 and 322 ms, with six simultaneous recorder inputs throughout the shared preview checks. A forced peer closure recovered in 632 ms and a detached player in 5.94 s, including the stall watchdog. All inputs closed when the test viewers left. These faults only simulate a browser-side interruption. The measurements exclude camera capture and physical display latency.

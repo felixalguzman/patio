@@ -27,6 +27,7 @@ var files embed.FS
 type Camera struct {
 	Channel int    `json:"channel"`
 	Name    string `json:"name"`
+	Mirror  bool   `json:"mirror,omitempty"`
 }
 type Config struct {
 	Host, Username, Password string

@@ -9,7 +9,7 @@ import (
 )
 
 func TestViewer(t *testing.T) {
-	cams := []Camera{{2, "Sample"}}
+	cams := []Camera{{Channel: 2, Name: "Sample"}}
 	h := handler(strings.Repeat("x", 30), true, Config{Cameras: cams})
 	for _, path := range []string{"/view/2sd", "/session", "/camera.json", "/key", "/relay.yaml", "/api/streams"} {
 		rec := httptest.NewRecorder()
@@ -38,7 +38,7 @@ func TestViewer(t *testing.T) {
 }
 
 func TestCameraConfig(t *testing.T) {
-	c := Config{Host: "192.0.2.10", Username: "demo", Password: "demo", Cameras: []Camera{{1, "One"}, {8, "Eight"}}}
+	c := Config{Host: "192.0.2.10", Username: "demo", Password: "demo", Cameras: []Camera{{Channel: 1, Name: "One"}, {Channel: 8, Name: "Eight"}}}
 	if c.validate() != nil || !allows(c.Cameras, "8hd") || allows(c.Cameras, "2sd") {
 		t.Fatal("channel selection")
 	}
@@ -57,7 +57,7 @@ func TestCameraConfig(t *testing.T) {
 }
 func TestPrivateSession(t *testing.T) {
 	key := strings.Repeat("x", 32)
-	h := handler(key, false, Config{Cameras: []Camera{{1, "Sample"}}})
+	h := handler(key, false, Config{Cameras: []Camera{{Channel: 1, Name: "Sample"}}})
 	for _, tc := range []struct {
 		path, method string
 		auth         bool
@@ -82,7 +82,7 @@ func TestPrivateSession(t *testing.T) {
 func TestWarmPreviews(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("PATIO_ENCODER", "cpu")
-	c := Config{Host: "192.0.2.10", Username: "demo", Password: "demo", FrameRate: 15, Cameras: []Camera{{2, "One"}, {3, "Two"}}}
+	c := Config{Host: "192.0.2.10", Username: "demo", Password: "demo", FrameRate: 15, Cameras: []Camera{{Channel: 2, Name: "One"}, {Channel: 3, Name: "Two"}}}
 	for _, mode := range []string{"", "1"} {
 		t.Setenv("PATIO_PRELOAD", mode)
 		data, err := config(c)

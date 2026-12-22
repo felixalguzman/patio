@@ -30,6 +30,12 @@ sh start.sh
 
 Open http://127.0.0.1:8944 and enter the generated value from `private/key`. Keep it private. For a headless server, forward the web port over SSH from a client on the same LAN. WebRTC still needs a direct network path to the host. Stop with Ctrl-C. Never share the private directory, which includes credentials, keys and temporary stream files.
 
+## Viewing controls
+
+Tap a camera to open it. **Grabaciones** opens the archive. The three-dot button inside a live camera contains quality and orientation controls. **Espejo** reverses left and right. **Girar 180°** turns the image upside down. Combining both flips the vertical axis. The grid and expanded view use the same setting. Browser storage keeps the selection per origin and channel. For a mirrored default, add `"mirror": true` inside that camera’s object in private/camera.json. Existing local choices take priority.
+
+Orientation is a display transform. Embedded timestamps flip with the picture. It leaves recording playback, downloaded clips and other apps unchanged. Device-native fullscreen players may ignore CSS transforms. The grid’s three-dot button shows connection timing and sign-out.
+
 ## Recording playback
 
 Choose **Grabaciones** from the grid or from an open camera. Choose the camera and date in your browser’s local time. Select a time on the timeline or enter a precise time and press **Reproducir**. Changing cameras during playback requests the same time on the new channel. Use the one-minute controls to step through recordings.

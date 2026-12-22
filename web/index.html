@@ -10,6 +10,7 @@
   <header>
     <b
       ><svg
+        aria-hidden="true"
         viewBox="0 0 28 28"
         width="28"
         fill="none"
@@ -19,26 +20,38 @@
         <path d="M3 13V4h9m4 0h9v9m0 3v9h-9m-4 0H3v-9" />
         <circle cx="14" cy="14" r="4" /></svg
       >Patio</b
-    ><time></time><button id="logout" hidden>Salir</button>
+    >
+    <div id="liveActions" hidden>
+      <span id="count" role="status"></span>
+      <button id="archiveOpen">Grabaciones</button>
+      <button class="icon" id="pause" aria-label="Pausar" title="Pausar">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M8 5v14M16 5v14" />
+        </svg>
+      </button>
+    </div>
+    <details id="account" hidden>
+      <summary aria-label="Más opciones" title="Más opciones">•••</summary>
+      <div class="panel">
+        <small>WebRTC · Solo video<br /><span id="metrics"></span></small>
+        <button id="logout">Cerrar sesión</button>
+      </div>
+    </details>
   </header>
   <form hidden>
     <h1>Acceso a cámaras</h1>
     <label
       >Clave de Patio<input
         type="password"
+        name="password"
         autocomplete="current-password"
         required /></label
     ><button>Entrar</button>
     <p role="alert"></p>
   </form>
   <main hidden>
-    <nav>
-      <h1>Cámaras</h1>
-      <span id="count"></span><button id="archiveOpen">Grabaciones</button
-      ><button id="pause">Pausar</button>
-    </nav>
-    <section></section>
-    <footer><span>WebRTC · Solo video</span><span id="metrics"></span></footer>
+    <h1 class="sr">Cámaras en vivo</h1>
+    <section aria-label="Cámaras"></section>
   </main>
   <div id="archive" hidden>
     <nav>
@@ -95,11 +108,35 @@
       </aside>
     </div>
   </div>
-  <dialog>
+  <dialog aria-labelledby="cameraTitle">
     <nav>
-      <button id="back">‹ Volver</button><strong></strong
-      ><button id="historyOpen">Grabaciones</button
-      ><button id="quality">Usar SD</button><button id="full">Ampliar</button>
+      <button id="back" class="icon" aria-label="Volver" title="Volver">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M14 5l-7 7 7 7" />
+        </svg>
+      </button>
+      <strong id="cameraTitle"></strong>
+      <button id="historyOpen" title="Grabaciones" aria-label="Grabaciones">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 5v5h5M3.5 9.5a9 9 0 1 1 1 7M12 7v5l3 2" /></svg
+        ><span>Grabaciones</span>
+      </button>
+      <button class="icon" id="full" aria-label="Ampliar" title="Ampliar">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
+        </svg>
+      </button>
+      <details id="cameraOptions">
+        <summary aria-label="Más opciones de cámara" title="Más opciones">
+          •••
+        </summary>
+        <div class="panel">
+          <button id="quality">Usar SD</button>
+          <button id="mirror" aria-pressed="false">Espejo</button>
+          <button id="rotate" aria-pressed="false">Girar 180°</button>
+          <small>Orientación solo en este navegador</small>
+        </div>
+      </details>
     </nav>
     <article></article>
   </dialog>

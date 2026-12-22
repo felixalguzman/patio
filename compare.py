@@ -1,5 +1,6 @@
 """Local Linux benchmark. Pass each running Patio instance as port:pid."""
 
+import json
 import os
 import statistics
 import sys
@@ -27,7 +28,10 @@ with sync_playwright() as p:
             """window.pcs=[];window.RTCPeerConnection=class extends RTCPeerConnection{constructor(...args){super(...args);pcs.push(this)}}"""
         )
         page.goto(f"http://127.0.0.1:{port}")
-        page.fill("input[type=password]", Path("private/key").read_text().strip())
+        page.fill(
+            "input[type=password]",
+            Path(os.getenv("PATIO_KEY_FILE", "private/key")).read_text().strip(),
+        )
         start = time.monotonic()
         page.click("form button")
         page.locator(".tile").first.wait_for()
@@ -67,7 +71,12 @@ with sync_playwright() as p:
         power = []
         gpu = []
         dev = Path("/sys/class/drm/card1/device")
-        for _ in range(seconds * 2):
+        checkpoint = a
+        elapsed = 0
+        prev_cpu = cpu
+        peers = page.evaluate("pcs.length")
+        next_report = min(30, seconds)
+        while time.monotonic() - t < seconds:
             page.wait_for_timeout(500)
             end, r = sample()
             ram.append(r)
@@ -75,8 +84,39 @@ with sync_playwright() as p:
             power.append(float(sensor.read_text()) / 1e6 if sensor else float("nan"))
             busy = dev / "gpu_busy_percent"
             gpu.append(float(busy.read_text()) if busy.exists() else float("nan"))
+            if time.monotonic() - t >= next_report:
+                current = quality()
+                when = time.monotonic() - t
+                frames = [y - x for x, y in zip(checkpoint[0], current[0])]
+                drops = [y - x for x, y in zip(checkpoint[1], current[1])]
+                print(
+                    json.dumps(
+                        {
+                            "seconds": round(when, 2),
+                            "frames": frames,
+                            "drops": drops,
+                            "cpu": round(100 * (end - prev_cpu) / (when - elapsed), 2),
+                            "pss": round(r, 2),
+                            "gpu": busy.exists() and gpu[-1],
+                            "power": round(power[-1], 2) if sensor else None,
+                            "peers": page.evaluate("pcs.length"),
+                            "live": page.locator("section .live").count(),
+                            "decoded": current[4] - checkpoint[4],
+                            "lost": current[6] - checkpoint[6],
+                            "freezes": current[7] - checkpoint[7],
+                            "frozenSeconds": round(current[8] - checkpoint[8], 3),
+                        }
+                    ),
+                    flush=True,
+                )
+                checkpoint, elapsed, prev_cpu = current, when, end
+                next_report = min(next_report + 30, seconds)
         delta = time.monotonic() - t
         z = quality()
+        if peers != page.evaluate("pcs.length"):
+            raise RuntimeError(
+                "Preview reconnected. Counters may have reset, see checkpoints."
+            )
         print(
             port,
             "CPU cores%,PSS MiB,PPT W,GPU%",

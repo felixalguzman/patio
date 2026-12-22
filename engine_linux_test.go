@@ -14,11 +14,11 @@ import (
 func TestNativePipeline(t *testing.T) {
 	for _, hd := range []bool{true, false} {
 		p := pipeline(hd, true)
-		if strings.Contains(p, "vah") || !strings.Contains(p, "rtph264depay") {
+		if strings.Contains(p, "localencoder") || strings.Contains(p, "vah") || !strings.Contains(p, "rtph264depay") {
 			t.Fatal(p)
 		}
 		p = pipeline(hd, false)
-		if !strings.Contains(p, "memory:VAMemory") || !strings.Contains(p, "b-frames=0") || strings.Contains(p, "rtsp://") {
+		if !strings.Contains(p, "vah264enc name=localencoder") || !strings.Contains(p, "memory:VAMemory") || !strings.Contains(p, "b-frames=0") || strings.Contains(p, "rtsp://") {
 			t.Fatal(p)
 		}
 		if strings.Contains(p, "bitrate=4000") != hd {
