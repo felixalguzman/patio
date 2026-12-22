@@ -96,12 +96,36 @@ func TestReplayPriority(t *testing.T) {
 	go func() { done <- a.reserve(context.Background(), nil) }()
 	select {
 	case <-ctx.Done():
-		a.release()
+		a.release(true)
 	case <-done:
 		t.Fatal("thumbnail was not preempted")
 	}
 	if !<-done || a.reserve(context.Background(), cancel) {
 		t.Fatal("playback lost priority")
 	}
-	a.release()
+	a.release(false)
+}
+
+func TestGroupedReplayBound(t *testing.T) {
+	c := Camera{Groups: []string{"Area"}}
+	a := newArchive(Config{Cameras: []Camera{c, c, c, c}})
+	if cap(a.slots) != 3 {
+		t.Fatal("expected three slots")
+	}
+	for range 3 {
+		if !a.reserve(context.Background(), nil) {
+			t.Fatal("missing playback slot")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if a.reserve(ctx, nil) {
+		t.Fatal("fourth session admitted")
+	}
+	a.release(false)
+	if a.reserve(ctx, cancel) {
+		t.Fatal("thumbnail during replay")
+	}
+	a.release(false)
+	a.release(false)
 }

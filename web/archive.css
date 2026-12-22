@@ -31,7 +31,7 @@
   background: #1c2325;
   font: inherit;
   border: 1px solid #394445;
-  border-radius: 10px;
+  border-radius: 0;
   padding: 10px;
 }
 #channel {
@@ -53,7 +53,7 @@
   overflow: hidden;
   background: #171e20;
   border: 1px solid #303a3b;
-  border-radius: 16px;
+  border-radius: 0;
 }
 #archive aside {
   padding: 17px;
@@ -104,7 +104,7 @@
 .legend,
 .ticks {
   font-size: 13px;
-  color: #b4c5c4;
+  color: var(--note);
 }
 #total,
 #current {
@@ -119,6 +119,7 @@
   pointer-events: none;
   top: 42%;
   padding: 9px;
+  color: white;
   background: #080e10ad;
 }
 .strip {
@@ -250,7 +251,7 @@ button:disabled {
 #events small {
   display: block;
   margin: 4px 0 0;
-  color: #b4c5c4;
+  color: var(--note);
 }
 #events button {
   padding: 9px 4px;
@@ -279,13 +280,13 @@ button:disabled {
 #archive button,
 #archive input,
 #archive select {
-  background: #2a2b2b;
+  background: var(--wash);
   color: var(--ink);
   border: 1px solid transparent;
 }
 #archive button:hover,
 #archive select:hover {
-  background: #393a3a;
+  background: var(--rule);
 }
 #archive #jump {
   background: var(--ink);
@@ -296,22 +297,22 @@ button:disabled {
 }
 #archive .player,
 #archive aside {
-  background: #212222;
-  border: 5px solid #111212;
+  background: var(--paper);
+  border: 1px solid var(--rule);
 }
 #archive #events button {
   background: transparent;
   text-align: left;
   justify-content: flex-start;
   border-radius: 0;
-  border-bottom: 1px solid #393b3b;
+  border-bottom: 1px solid var(--rule);
 }
 #archive #events button:hover,
 #archive #events button[aria-current] {
-  background: #303836;
+  background: var(--wash);
 }
 #archive #filter {
-  background: #303131;
+  background: var(--wash);
 }
 .eventHead strong {
   font:
@@ -351,7 +352,11 @@ button:disabled {
   left: -5px;
 }
 #archive #rail {
-  background: repeating-linear-gradient(-45deg, #444747 0 2px, #313333 2px 5px);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--rule) 0 2px,
+    var(--wash) 2px 5px
+  );
   height: 20px;
 }
 #archive #position {

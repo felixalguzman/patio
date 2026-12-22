@@ -2,7 +2,7 @@
 
 A performance-first live and recorded video viewer for Hiseeu recorders using the RTSP paths below. The interface is in Spanish. The host pulls HEVC from the NVR on demand, converts video to H.264 with FFmpeg, and shares each active stream through [go2rtc](https://github.com/AlexxIT/go2rtc) over WebRTC. Home Assistant is optional.
 
-- Multi-camera preview grid with frame rates and a [performance panel](DESIGN.md)
+- Multi-camera grid with NVR tag counts, shared group playback and a [performance panel](DESIGN.md)
 - Tap a camera for its main stream, switch between SD and HD, or go fullscreen
 - Pause or hide the page to close the viewer's connections
 - Browse recorder footage by camera and local date, jump to native events and download short MP4 clips
@@ -34,7 +34,26 @@ Open http://127.0.0.1:8944 and enter the generated value from `private/key`. Kee
 
 Tap a camera to open it. **Grabaciones** opens the archive. The three-dot button inside a live camera contains quality and orientation controls. **Espejo** reverses left and right. **Girar 180°** turns the image upside down. Combining both flips the vertical axis. The grid and expanded view use the same setting. Browser storage keeps the selection per origin and channel. For a mirrored default, add `"mirror": true` inside that camera’s object in private/camera.json. Existing local choices take priority.
 
-Orientation is a display transform. Embedded timestamps flip with the picture. It leaves recording playback, downloaded clips and other apps unchanged. Device-native fullscreen players may ignore CSS transforms. The grid’s three-dot button shows connection timing and sign-out.
+Orientation is a display transform. Embedded timestamps flip with the picture. Group replay follows the grid orientation. The standalone archive, downloaded clips and other apps keep the original image. Device-native fullscreen players may ignore CSS transforms. The grid’s three-dot button shows connection timing and sign-out.
+
+## Camera groups
+
+Add a `groups` array to individual cameras in the private configuration. For example, two entries in the `cameras` array could look like this.
+
+```json
+[
+  {"channel": 1, "name": "Gate", "groups": ["Front"]},
+  {"channel": 2, "name": "Driveway", "groups": ["Front", "Garden"]}
+]
+```
+
+Restart Patio after editing. Group order follows first appearance. **Todas** starts with the complete grid. Select a group to keep only its previews connected. Tap a secondary view to promote it, then tap the leading live view for HD. **Más → Rendimiento** shows live frame rates.
+
+Groups of one to three cameras have one timeline with a row per camera. Choose a rolling 1, 6 or 24 hours and an event type. Markers use the recorder's native index. Counters include each matching tag, so one incident can have several types. The same timestamp may share a marker. **Sin índice** means a lookup failed. **Parcial** means the person index was unavailable. Counts exclude external detections from Home Assistant. The visible grid queries channels sequentially and refreshes about every 30 seconds while active.
+
+Tap a marker for five seconds of lead-in or scrub any row to seek the group. Arrows step ten seconds and Space toggles playback outside form controls. **En vivo** returns to live streams. Playback replaces the live connections and uses up to three concurrent recorder sessions, one 1280-pixel stream and 640-pixel companion views. The first camera at seek time gets the larger stream. The session limit follows the largest configured group up to three, shared across viewers. With no groups the limit remains one. Larger groups use live view and the standalone archive.
+
+The player aligns elapsed video times from the same requested recorder timestamp. Camera clocks, keyframe boundaries, missing footage and recorder behavior can still cause differences. Backgrounding the tab ends group replay. Try `check_groups.py` with a three-camera first group containing a person event in the past 24 hours. Set `PATIO_PORT` and `PATIO_KEY_FILE` for your local pilot.
 
 ## Recording playback
 
@@ -46,7 +65,7 @@ The recorder needs compatible HTTP Digest LAPI endpoints on port 80 and RTSP rep
 
 Playback uses silent H.264 at 1280 pixels wide, software encoded on demand. Patio automatically requests the next block after up to ten minutes and skips indexed gaps within the selected day. A block transition may briefly pause the picture. Playback stops at the end of the loaded index. Refresh to see newer footage. Short seeks reuse buffered video where the browser supports it. Other jumps start a new recorder request.
 
-Visible event rows load small stills one at a time from the recorded video. A still may show a nearby keyframe. Playback takes priority over thumbnails. Use **Detener** to release the replay session and resume loading previews. **Descargar minuto** stops playback and requests the current minute of the playback block at playback speed, up to 60 seconds. A download occupies the single replay slot until it completes. The original footage stays on the recorder. Clip timing may vary with NVR keyframes. Archive availability depends on firmware, retention, permissions and the camera assigned to that channel at the time.
+Visible event rows load small stills one at a time from the recorded video. A still may show a nearby keyframe. Playback takes priority over thumbnails. Use **Detener** to release the replay session and resume loading previews. **Descargar minuto** stops playback and requests the current minute of the playback block at playback speed, up to 60 seconds. A download uses one replay slot until it completes. The original footage stays on the recorder. Clip timing may vary with NVR keyframes. Archive availability depends on firmware, retention, permissions and the camera assigned to that channel at the time.
 
 ## Video paths
 

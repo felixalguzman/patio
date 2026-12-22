@@ -7,7 +7,7 @@ const panel = $("#archive"),
   pos = $("#position"),
   video = $("#recorded"),
   message = $("#message");
-const labels = {
+export const labels = {
   person: "Persona",
   line: "Cruce de línea",
   intrusion: "Intrusión",
@@ -101,7 +101,11 @@ function atClock() {
 }
 // Native progressive MP4 playback can report buffered data while refusing seeks.
 // Feed the same fragments into MediaSource where available.
-function stream(session) {
+export function stream(
+  session,
+  video = $("#recorded"),
+  message = $("#message"),
+) {
   const mime = 'video/mp4; codecs="avc1.42C01F"';
   if (!window.MediaSource?.isTypeSupported(mime)) {
     video.src = session.url;

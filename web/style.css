@@ -303,31 +303,6 @@ section {
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
 }
-.readout {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  visibility: hidden;
-}
-.live .readout:has(.rate:not(:empty)) {
-  visibility: visible;
-}
-.rate {
-  min-width: 6ch;
-  text-align: right;
-  color: var(--ink);
-  letter-spacing: 0;
-}
-.segments {
-  width: 90px;
-  height: 12px;
-  background: linear-gradient(
-    to right,
-    var(--accent) var(--fill, 0%),
-    #d8d9d3 var(--fill, 0%)
-  );
-  mask: repeating-linear-gradient(to right, black 0 4px, transparent 4px 6px);
-}
 figure {
   position: relative;
   aspect-ratio: 16/9;
@@ -349,7 +324,7 @@ em {
   width: 100%;
   transform: translateY(-50%);
   text-align: center;
-  color: #ddd;
+  color: #eee;
 }
 em:empty {
   display: none;
@@ -523,24 +498,12 @@ article figure:fullscreen {
   }
 }
 
-/* The light camera index opens into a dark viewing surface. */
-dialog,
-#archive,
-html:has(#archive:not([hidden])) {
-  color-scheme: dark;
-  --paper: #171818;
-  --ink: #f4f4f0;
-  --note: #b1b5b4;
-  --rule: #37393a;
-  --wash: #343535;
-  --mint: #5deab3;
-  --blue: #5deab3;
-  color: var(--ink);
-  background: var(--paper);
+:root {
+  --mint: var(--green);
 }
 dialog {
-  border-radius: 16px;
-  border: 5px solid #111212;
+  border-radius: 0;
+  border: 1px solid var(--ink);
   padding: 12px;
   max-height: 94dvh;
 }
@@ -553,12 +516,12 @@ dialog summary,
 #archive input,
 #archive select,
 html:has(#archive:not([hidden])) summary {
-  border-radius: 9px;
+  border-radius: 0;
   border-color: transparent;
 }
 dialog figure,
 .instrument {
-  border-radius: 10px;
+  border-radius: 0;
 }
 #cameraTitle {
   color: var(--ink);
@@ -570,14 +533,14 @@ dialog figure,
 }
 dialog .panel,
 html:has(#archive:not([hidden])) .panel {
-  border-radius: 12px;
+  border-radius: 0;
   border-color: var(--rule);
-  box-shadow: 0 4px 12px #0005;
-  background: #222;
+  box-shadow: 0 4px 12px transparent;
+  background: var(--paper);
 }
 #historyOpen,
 #closeStats {
-  background: #313333;
+  background: var(--wash);
   font:
     500 15px Arial,
     sans-serif;
@@ -615,7 +578,7 @@ html:has(#archive:not([hidden])) .panel {
 }
 .instrument {
   padding: clamp(16px, 2vw, 26px);
-  background: #222323;
+  background: var(--wash);
 }
 .dial {
   position: relative;
@@ -627,7 +590,7 @@ html:has(#archive:not([hidden])) .panel {
   display: block;
   stroke-width: 12;
   fill: none;
-  stroke: #434646;
+  stroke: var(--rule);
   stroke-dasharray: 1.5 2.5;
 }
 #arc {
@@ -661,7 +624,7 @@ html:has(#archive:not([hidden])) .panel {
   display: inline-block;
   width: 9px;
   height: 9px;
-  border-radius: 2px;
+  border-radius: 0;
   background: #686c6b;
   flex-shrink: 0;
 }
@@ -683,8 +646,12 @@ html:has(#archive:not([hidden])) .panel {
   height: 11px;
   margin: 12px 0;
   overflow: hidden;
-  border-radius: 9px;
-  background: repeating-linear-gradient(-45deg, #555 0 2px, #343535 2px 4px);
+  border-radius: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--rule) 0 2px,
+    var(--wash) 2px 4px
+  );
 }
 #shown {
   height: 100%;
@@ -717,7 +684,8 @@ html:has(#archive:not([hidden])) .panel {
 }
 .plot,
 .activity {
-  background: radial-gradient(#444747 0.8px, transparent 1px) 0 0 / 13px 13px;
+  background: radial-gradient(var(--rule) 0.8px, transparent 1px) 0 0 / 13px
+    13px;
 }
 .plot {
   width: 100%;
@@ -728,7 +696,7 @@ html:has(#archive:not([hidden])) .panel {
   stroke: var(--mint);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
-  fill: #55f6b814;
+  fill: #28795f16;
 }
 @media (max-width: 650px) {
   .instruments {

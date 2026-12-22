@@ -39,7 +39,17 @@ type archive struct {
 
 func newArchive(c Config) *archive {
 	transport := &digest.Transport{Username: c.Username, Password: c.Password, Transport: &http.Transport{MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second}}
-	return &archive{cfg: c, slots: make(chan struct{}, 1), searches: make(chan struct{}, 1), client: &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	sizes := map[string]int{}
+	limit := 1
+	for _, cam := range c.Cameras {
+		for _, g := range cam.Groups {
+			if g != "" {
+				sizes[g]++
+				limit = min(3, max(limit, sizes[g]))
+			}
+		}
+	}
+	return &archive{cfg: c, slots: make(chan struct{}, limit), searches: make(chan struct{}, 1), client: &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 func (a *archive) records(ctx context.Context, n int, lo, hi int64, people bool, depth int) ([]interval, error) {
@@ -183,12 +193,12 @@ func (a *archive) query(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
-// Reserve the single replay session. A foreground seek preempts a thumbnail.
+// Bound parallel replay to the largest supported group. A foreground seek preempts a thumbnail.
 func (a *archive) reserve(ctx context.Context, thumb context.CancelFunc) bool {
 	a.mu.Lock()
 	if thumb != nil {
 		defer a.mu.Unlock()
-		if a.waiting > 0 {
+		if a.waiting > 0 || len(a.slots) > 0 {
 			return false
 		}
 		select {
@@ -214,9 +224,11 @@ func (a *archive) reserve(ctx context.Context, thumb context.CancelFunc) bool {
 		return false
 	}
 }
-func (a *archive) release() {
+func (a *archive) release(thumb bool) {
 	a.mu.Lock()
-	a.cancelThumb = nil
+	if thumb {
+		a.cancelThumb = nil
+	}
 	<-a.slots
 	a.mu.Unlock()
 }
@@ -237,14 +249,19 @@ func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int
 		w.WriteHeader(429)
 		return
 	}
-	defer a.release()
+	defer a.release(thumb)
 	uri := fmt.Sprintf("rtsp://%s@%s:554/c%d/b%d/e%d/replay/s0/", url.UserPassword(a.cfg.Username, a.cfg.Password), a.cfg.Host, n, lo, min(hi+6, time.Now().Unix()))
 	args := strings.Fields("-nostdin -loglevel error -f concat -safe 0 -protocol_whitelist pipe,tcp,udp,rtp,rtsp -analyzeduration 200000 -probesize 128000 -i pipe:0 -map 0:v:0 -an")
 	if thumb {
 		args = append(args, strings.Fields("-frames:v 1 -vf scale=192:-2 -threads 1 -q:v 5 -c:v mjpeg -f image2pipe pipe:1")...)
 	} else {
 		args = append(args, "-t", strconv.FormatInt(hi-lo, 10))
-		args = append(args, strings.Fields("-vf scale=1280:-2 -c:v libx264 -threads 2 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 15 -bf 0 -maxrate 2200k -bufsize 2200k -movflags +empty_moov+default_base_moof+frag_keyframe -frag_duration 250000 -flush_packets 1 -f mp4 pipe:1")...)
+		width := 1280
+		if r.PathValue("kind") == "play" && r.URL.Query().Get("preview") == "1" {
+			width = 640
+		}
+		args = append(args, "-vf", fmt.Sprintf("scale=%d:-2", width))
+		args = append(args, strings.Fields(" -c:v libx264 -threads 2 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 15 -bf 0 -maxrate 2200k -bufsize 2200k -movflags +empty_moov+default_base_moof+frag_keyframe -frag_duration 250000 -flush_packets 1 -f mp4 pipe:1")...)
 
 	}
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)

@@ -1,3 +1,5 @@
+import { createGroups } from "./groups.js";
+let groups;
 import { setupArchive, openArchive, closeArchive } from "./archive.js";
 const $ = (s) => document.querySelector(s);
 let cameras = [],
@@ -37,13 +39,16 @@ for (const menu of menus) {
 }
 
 function status() {
-  const playing = tiles.filter((t) => t.el.classList.contains("live"));
-  $("#count").textContent = paused
-    ? "En pausa"
-    : String(playing.length).padStart(2, "0") +
-      " / " +
-      String(tiles.length).padStart(2, "0") +
-      " en vivo";
+  const showing = tiles.filter((t) => !t.el.hidden);
+  const playing = showing.filter((t) => t.el.classList.contains("live"));
+  $("#count").textContent = groups?.replaying
+    ? "Grabación"
+    : paused
+      ? "En pausa"
+      : String(playing.length).padStart(2, "0") +
+        " / " +
+        String(showing.length).padStart(2, "0") +
+        " en vivo";
   $("#metrics").textContent = playing.length
     ? "Inicio máx. " +
       (Math.max(...playing.map((t) => t.startup)) / 1000).toFixed(1) +
@@ -58,13 +63,12 @@ function player(el) {
   const video = el.querySelector("video"),
     hint = el.querySelector("em");
   const item = { el, video, startup: 0 };
-  const rate = el.querySelector(".rate");
-  const meter = el.querySelector(".segments");
+
   // Reuse the existing watchdog counters. No polling the recorder or reading pixels.
   let sampleTime = 0,
     sampleFrames = 0;
   function updateRate(now, frames) {
-    if (!rate || !video.getVideoPlaybackQuality) return;
+    if (el.tagName !== "BUTTON" || !video.getVideoPlaybackQuality) return;
     if (!sampleTime || frames < sampleFrames) {
       sampleTime = now;
       sampleFrames = frames;
@@ -73,11 +77,6 @@ function player(el) {
         ((frames - sampleFrames) * 1000) / (now - sampleTime),
       );
       item.fps = fps;
-      const text = fps + " FPS";
-      if (text !== rate.textContent) {
-        rate.textContent = text;
-        meter.style.setProperty("--fill", Math.min(fps / 15, 1) * 100 + "%");
-      }
       sampleTime = now;
       sampleFrames = frames;
     }
@@ -120,12 +119,8 @@ function player(el) {
     video.srcObject = null;
     el.classList.remove("live");
     hint.textContent = "En pausa";
-    if (rate) {
-      item.fps = null;
-      rate.textContent = "";
-      meter.style.removeProperty("--fill");
-      sampleTime = 0;
-    }
+    item.fps = null;
+    sampleTime = 0;
     status();
   }
   async function start(id) {
@@ -277,11 +272,12 @@ const stats = $("#stats"),
   historySamples = [];
 const numbers = new Intl.NumberFormat("es-DO");
 function drawStats() {
-  const running = tiles.filter((t) => t.el.classList.contains("live"));
-  $("#online").textContent = running.length + " / " + tiles.length;
+  const visible = tiles.filter((t) => !t.el.hidden);
+  const running = visible.filter((t) => t.el.classList.contains("live"));
+  $("#online").textContent = running.length + " / " + visible.length;
   $("#arc").style.clipPath =
     "inset(0 " +
-    (50 + 50 * Math.cos((Math.PI * running.length) / tiles.length)) +
+    (50 + 50 * Math.cos((Math.PI * running.length) / visible.length)) +
     "% 0 0)";
   let total = 0,
     lost = 0,
@@ -301,6 +297,7 @@ function drawStats() {
       lost += q.droppedVideoFrames;
       valid = true;
     }
+    row.hidden = el.hidden;
     return row;
   });
   $("#sources").replaceChildren(...sources);
@@ -372,15 +369,14 @@ function build() {
     orient(el, n);
     el.innerHTML = `<div class="caption">
       <small></small><span></span>
-      <div class="readout" aria-hidden="true"><i class="segments"></i><data class="rate"></data></div>
+      <div class="eventsCount">…</div>
     </div>`;
     el.querySelector("span").textContent = label;
     el.querySelector("small").textContent =
       "Canal " + String(n).padStart(2, "0");
-    el.querySelector(".readout").title =
-      "Fotogramas de entrada por segundo · Escala de 0 a 15";
     $("section").append(el);
     el.onclick = () => {
+      if (groups?.select(n)) return;
       selected = n;
       orient(focusPlayer.el, n);
       hd = true;
@@ -405,14 +401,21 @@ function build() {
 }
 const focusPlayer = player($("article"));
 function refresh() {
-  const active = !main.hidden && !paused && !document.hidden;
+  const enabled = !main.hidden && !paused && !document.hidden;
+  groups?.activate(enabled && !dialog.open);
+  const active = enabled && !groups?.replaying;
   tiles.forEach((t, i) =>
-    t.set(active && (!dialog.open || keepGrid) ? cameras[i][0] + "sd" : null),
+    t.set(
+      active && !t.el.hidden && (!dialog.open || keepGrid)
+        ? cameras[i][0] + "sd"
+        : null,
+    ),
   );
   focusPlayer.set(active && dialog.open ? selected + (hd ? "hd" : "sd") : null);
   $("#quality").textContent = hd ? "Usar calidad SD" : "Usar calidad HD";
   $("#liveActions").hidden = main.hidden;
-  $("#performance").hidden = main.hidden;
+  $("#performance").hidden = main.hidden || !!groups?.replaying;
+  $("#pause").hidden = !!groups?.replaying;
   $("#pause").title = paused ? "Reanudar" : "Pausar";
   $("#pause").setAttribute("aria-label", $("#pause").title);
   $("#pause path").setAttribute(
@@ -445,6 +448,7 @@ $("#full").onclick = () => {
 };
 document.addEventListener("visibilitychange", refresh);
 window.addEventListener("pagehide", () => {
+  groups?.activate(false);
   [...tiles, focusPlayer].forEach((p) => p.set(null));
 });
 window.addEventListener("pageshow", refresh);
@@ -472,8 +476,14 @@ $("#logout").onclick = async () => {
 async function init() {
   const r = await fetch("/session");
   if (r.ok) {
-    cameras = (await r.json()).map(initializeOrientation);
+    const config = await r.json();
+    cameras = config.map(initializeOrientation);
     build();
+    groups = createGroups(config, tiles, () => {
+      paused = false;
+      historySamples.length = 0;
+      refresh();
+    });
     setupArchive(cameras, () => {
       main.hidden = false;
       refresh();

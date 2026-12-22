@@ -13,7 +13,10 @@
     crossorigin
   />
   <link rel="stylesheet" href="/style.css" />
-  <link rel="stylesheet" href="/archive.css" />
+  <link rel="stylesheet" href="/archive.css" /><link
+    rel="stylesheet"
+    href="/groups.css"
+  />
   <header>
     <div class="masthead">
       <span>Monitor de cámaras</span>
@@ -53,7 +56,35 @@
   </form>
   <main hidden>
     <h1 class="sr">Cámaras en vivo</h1>
+    <nav id="groups" aria-label="Grupos de cámaras" hidden></nav>
     <section aria-label="Cámaras"></section>
+    <div id="shared" hidden>
+      <div class="top">
+        <select id="windowSize" aria-label="Intervalo">
+          <option value="3600">Última hora</option>
+          <option value="21600">Últimas 6 h</option>
+          <option value="86400">Últimas 24 h</option></select
+        ><select id="kind" aria-label="Tipo de evento"></select
+        ><button id="returnLive">● En vivo</button>
+      </div>
+      <div id="lanes"></div>
+      <div class="lane">
+        <span></span>
+        <div class="scale">
+          <span>−60 min</span><span>−45</span><span>−30</span><span>−15</span
+          ><span>Ahora</span>
+        </div>
+      </div>
+      <div class="transport">
+        <button id="prevTag" aria-label="Evento anterior">‹ Anterior</button>
+        <div>
+          <button id="minus">−10 s</button
+          ><button id="toggleReplay" aria-label="Reproducir">▶</button
+          ><button id="plus">+10 s</button>
+        </div>
+        <button id="nextTag" aria-label="Evento siguiente">Siguiente ›</button>
+      </div>
+    </div>
   </main>
   <div id="archive" hidden>
     <nav>
