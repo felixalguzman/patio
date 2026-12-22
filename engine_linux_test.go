@@ -12,6 +12,7 @@ import (
 )
 
 func TestNativePipeline(t *testing.T) {
+	t.Setenv("PATIO_NATIVE_SOFTWARE", "")
 	for _, hd := range []bool{true, false} {
 		p := pipeline(hd, true)
 		if strings.Contains(p, "localencoder") || strings.Contains(p, "vah") || !strings.Contains(p, "rtph264depay") {
@@ -93,5 +94,13 @@ func TestNegotiatedPlayout(t *testing.T) {
 		if _, err := writer.Write(&in, nil, nil); err != nil || !called || in.Extension {
 			t.Fatal("shared header modified or packet lost")
 		}
+	}
+}
+
+func TestSoftwarePipeline(t *testing.T) {
+	t.Setenv("PATIO_NATIVE_SOFTWARE", "1")
+	desc := pipeline(false, false)
+	if strings.Contains(desc, "vah") || !strings.Contains(desc, "x264enc name=localencoder") || !strings.Contains(desc, "avdec_h265") || strings.Contains(pipeline(false, true), "x264enc") {
+		t.Fatal(desc)
 	}
 }

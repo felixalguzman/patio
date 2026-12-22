@@ -94,3 +94,13 @@ The revised viewer completed 1,800 seconds on the Linux Radeon test host with si
 Five-minute PSS averages rose from 88.7 to 94.9, 97.8, 99.4, 100.6 and 102.0 MiB. Growth slowed but the run cannot establish a memory ceiling. The GPU and power figures include other host activity.
 
 A separate scenario test on the revised build opened the first grid in 916 ms. Three additional grid opens took 321, 325 and 322 ms, with six simultaneous recorder inputs throughout the shared preview checks. A forced peer closure recovered in 632 ms and a detached player in 5.94 s, including the stall watchdog. All inputs closed when the test viewers left. These faults only simulate a browser-side interruption. The measurements exclude camera capture and physical display latency.
+
+## Optional local video settings
+
+`PATIO_NATIVE_SOFTWARE=1` selects GStreamer avdec_h265, videoconvert and x264enc for HEVC live sources. This option avoids VA-API on hosts with unstable drivers. It costs extra CPU. Check the plugins with gst-inspect-1.0 before enabling it. H.264 passthrough remains unchanged.
+
+`PATIO_REPLAY_CLOCK=1` is an opt-in for tested HEVC recorders. The native build requires gstreamer-rtp-1.0 development headers. Timed replay uses GStreamer rtph265depay, h265parse and matroskamux for a single RTSP connection per camera, then passes compressed video to the existing FFmpeg converter. Thumbnails and downloads use the original path.
+
+On the tested recorder a seek could start several seconds after the requested time. Its first 0xABAC RTP extension carried Unix seconds. Patio accepts only a timestamp inside the requested interval and within eight seconds of the requested start. Other recorders may use a different epoch or omit this extension entirely. The X-Patio-Start response header lets MediaSource players align to the latest actual start across angles. Without a usable timestamp, playback uses the requested start. Browsers using a direct video URL cannot consume the custom header.
+
+Verify alignment against an observable event across cameras. The RTP timestamp has whole-second precision on the tested recorder. Browser playhead agreement alone cannot prove physical synchronization. Previously burned-in clock errors remain visible. Leave the option off for H.264 recordings and incompatible devices.

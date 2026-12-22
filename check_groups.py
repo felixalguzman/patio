@@ -21,13 +21,17 @@ def check(page):
     page.wait_for_function("()=>document.querySelectorAll('.tile.live').length===3")
     assert page.locator(".tile:visible").count() == 3
     page.select_option("#windowSize", "86400")
-    page.select_option("#kind", "person")
+    page.click('#kind [data-type="person"]')
     page.locator(".track button").first.wait_for()
     assert all(
         "Persona" in x
         for x in page.locator(".track button").evaluate_all("bs=>bs.map(b=>b.title)")
     )
     print("Person markers", page.locator(".track button").count())
+    assert page.locator(".coverage i").count()
+    page.click('#kind [data-type="motion"]')
+    assert page.locator('#kind [aria-pressed="true"]').count() == 2
+    page.click('#kind [data-type="motion"]')
     for width, height in [
         (320, 640),
         (390, 844),
@@ -51,9 +55,14 @@ def check(page):
     print("Three replay streams started in", round(monotonic() - start, 3))
     assert not page.locator(".tile.live").count()
     page.wait_for_timeout(5000)
-    times = page.locator("video.replay").evaluate_all("vs=>vs.map(v=>v.currentTime)")
+    times = page.locator("video.replay").evaluate_all(
+        "vs=>vs.map(v=>Number(v.dataset.start||0)+v.currentTime)"
+    )
     print("Playhead spread", round(max(times) - min(times), 3))
-    assert min(times) > 4 and max(times) - min(times) < 0.5
+    assert (
+        page.locator("video.replay").evaluate_all("vs=>vs.every(v=>v.currentTime>4)")
+        and max(times) - min(times) < 0.5
+    )
     page.click("#toggleReplay")
     assert page.locator("video.replay").evaluate_all("vs=>vs.every(v=>v.paused)")
     page.keyboard.press("Space")
@@ -62,7 +71,7 @@ def check(page):
     )
     page.keyboard.press("ArrowLeft")
     page.wait_for_function(
-        "()=>[...document.querySelectorAll('video.replay')].every(v=>v.currentTime>0 && v.currentTime<4)"
+        "()=>[...document.querySelectorAll('video.replay')].every(v=>v.currentTime>0 && v.currentTime<8)"
     )
     page.click("#returnLive")
     page.locator(".tile.live").nth(2).wait_for()

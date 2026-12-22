@@ -1,3 +1,4 @@
+import { filters, labels, activity } from "./activity.js";
 const $ = (s) => document.querySelector(s);
 const panel = $("#archive"),
   day = $("#day"),
@@ -7,16 +8,7 @@ const panel = $("#archive"),
   pos = $("#position"),
   video = $("#recorded"),
   message = $("#message");
-export const labels = {
-  person: "Persona",
-  line: "Cruce de línea",
-  intrusion: "Intrusión",
-  motion: "Movimiento",
-  alarm: "Alarma",
-  loss: "Pérdida de video",
-  audio: "Audio",
-  face: "Rostro",
-};
+const filterBar = filters(filter, events);
 const colors = {
   person: "#ffbd70",
   line: "#93c2ff",
@@ -122,6 +114,15 @@ export function stream(
         const buffer = source.addSourceBuffer(mime);
         const response = await fetch(session.url, { signal });
         if (!response.ok) throw Error();
+        const actual = Number(response.headers.get("X-Patio-Start"));
+        if (
+          actual >= session.from &&
+          actual < session.to &&
+          actual - session.from <= 8
+        ) {
+          session.from = actual;
+          video.dataset.start = actual;
+        }
         const reader = response.body.getReader();
         function update(action) {
           return new Promise((resolve, reject) => {
@@ -236,28 +237,18 @@ function events() {
     list = $("#events");
   marks.replaceChildren();
   list.replaceChildren();
-  const rows = Object.entries(index.tags)
-    .flatMap(([type, spans]) => spans.map(([t]) => ({ type, t })))
-    .filter((x) => !filter.value || filter.value === x.type)
+  const allTags = Object.entries(index.tags).flatMap(([type, spans]) =>
+    spans.map(([t]) => ({ type, t })),
+  );
+  filterBar.update(allTags, index.peopleUnavailable);
+  const rows = allTags
+    .filter((x) => filterBar.accepts(x.type))
     .sort((a, b) => b.t - a.t);
   $("#total").textContent = rows.length;
-  const bins = Array(Math.ceil((end - start) / 900)).fill(0);
-  for (const { t } of rows) bins[Math.floor((t - start) / 900)]++;
-  const peak = Math.max(1, ...bins);
+  const peak = activity($("#activityLine"), rows, start, end, 900);
   $("#chartInfo").textContent = rows.length
     ? "Eventos / 15 min · Máx. " + peak
     : "Sin eventos";
-  $("#activityLine").setAttribute(
-    "d",
-    "M0 60 " +
-      bins
-        .map(
-          (n, i) =>
-            "V" + (58 - (52 * n) / peak) + " H" + (960 * (i + 1)) / bins.length,
-        )
-        .join(" ") +
-      " V60",
-  );
   $("#notice").textContent = [
     index.peopleUnavailable ? "Índice de personas no disponible." : "",
     !rows.length ? "Sin etiquetas del NVR para esta selección." : "",
@@ -305,12 +296,13 @@ async function load(autoplay = false) {
   editing = false;
   stop();
   index = null;
+  filterBar.update([], false, true);
   $("#activityLine").removeAttribute("d");
   $("#chartInfo").textContent = "";
   $("#cursor").style.left = "0";
   for (const id of ["events", "marks", "bands", "notice", "total"])
     $("#" + id).replaceChildren();
-  pos.disabled = filter.disabled = $("#jump").disabled = true;
+  pos.disabled = filter.inert = $("#jump").disabled = true;
   if (!day.value || day.value > civil(new Date())) {
     message.textContent = "Selecciona una fecha válida.";
     return;
@@ -340,7 +332,7 @@ async function load(autoplay = false) {
       band.style.width = (100 * (b - a + 1)) / (end - start) + "%";
       $("#bands").append(band);
     }
-    pos.disabled = filter.disabled = $("#jump").disabled = false;
+    pos.disabled = filter.inert = $("#jump").disabled = false;
     events();
     const last = index.coverage.at(-1);
     const t =
@@ -362,10 +354,6 @@ async function load(autoplay = false) {
 }
 export function setupArchive(cameras, onBack) {
   channel.replaceChildren(...cameras.map(([n, name]) => new Option(name, n)));
-  filter.replaceChildren(
-    new Option("Todos los eventos", ""),
-    ...Object.entries(labels).map(([k, v]) => new Option(v, k)),
-  );
   $("#toLive").onclick = () => {
     close();
     onBack();
@@ -381,7 +369,7 @@ export function openArchive(n) {
 export { close as closeArchive };
 channel.onchange = () => load(!!clip);
 day.onchange = () => load();
-filter.onchange = events;
+
 $("#reload").onclick = () => load();
 $("#jump").onclick = () => play(atClock());
 clock.onfocus = () => {

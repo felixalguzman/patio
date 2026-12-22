@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/icholy/digest"
@@ -233,6 +234,8 @@ func (a *archive) release(thumb bool) {
 	a.mu.Unlock()
 }
 
+var replayInput func(context.Context, Config, int, int64, int64, *atomic.Int64) io.ReadCloser
+
 func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int64) {
 	thumb := r.PathValue("kind") == "thumb"
 	timeout := time.Duration(hi-lo+25) * time.Second
@@ -252,6 +255,14 @@ func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int
 	defer a.release(thumb)
 	uri := fmt.Sprintf("rtsp://%s@%s:554/c%d/b%d/e%d/replay/s0/", url.UserPassword(a.cfg.Username, a.cfg.Password), a.cfg.Host, n, lo, min(hi+6, time.Now().Unix()))
 	args := strings.Fields("-nostdin -loglevel error -f concat -safe 0 -protocol_whitelist pipe,tcp,udp,rtp,rtsp -analyzeduration 200000 -probesize 128000 -i pipe:0 -map 0:v:0 -an")
+	var actual atomic.Int64
+	var input io.Reader = strings.NewReader("ffconcat version 1.0\nfile '" + uri + "'\noption rtsp_transport tcp\noption timeout 7000000\n")
+	if replayInput != nil && r.PathValue("kind") == "play" {
+		source := replayInput(ctx, a.cfg, n, lo, min(hi+6, time.Now().Unix()), &actual)
+		defer source.Close()
+		input = source
+		args = strings.Fields("-nostdin -loglevel error -f matroska -protocol_whitelist pipe -analyzeduration 200000 -probesize 128000 -i pipe:0 -map 0:v:0 -an")
+	}
 	if thumb {
 		args = append(args, strings.Fields("-frames:v 1 -vf scale=192:-2 -threads 1 -q:v 5 -c:v mjpeg -f image2pipe pipe:1")...)
 	} else {
@@ -265,7 +276,7 @@ func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int
 
 	}
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	cmd.Stdin = strings.NewReader("ffconcat version 1.0\nfile '" + uri + "'\noption rtsp_transport tcp\noption timeout 7000000\n")
+	cmd.Stdin = input
 	if thumb {
 		data, err := cmd.Output()
 		if err != nil || len(data) == 0 {
@@ -290,6 +301,9 @@ func (a *archive) clip(w http.ResponseWriter, r *http.Request, n int, lo, hi int
 		return
 	}
 	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
+	if sec := actual.Load(); sec >= lo && sec < hi {
+		w.Header().Set("X-Patio-Start", strconv.FormatInt(sec, 10))
+	}
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Accept-Ranges", "none")
 	if r.URL.Query().Get("download") == "1" {

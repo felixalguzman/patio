@@ -132,24 +132,65 @@ section[data-size="3"] .tile:not([data-rank="0"]) .caption span {
   overflow-wrap: anywhere;
   padding-right: 6px;
 }
-.track {
-  position: relative;
-  height: 36px;
-  margin-inline: 6px;
-  background: repeating-linear-gradient(
-      90deg,
-      #dedfd9 0 calc(100% / 60 - 3px),
-      transparent calc(100% / 60 - 3px) calc(100% / 60)
-    )
-    center/100% 12px no-repeat;
+
+.track.activity {
+  height: 48px;
+  margin: 8px 7px;
 }
-.track:after {
-  content: "";
+.track.activity svg {
+  height: 32px;
+}
+.track .coverage {
+  height: 16px;
+  position: relative;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--rule) 0 2px,
+    var(--wash) 2px 5px
+  );
+  overflow: hidden;
+  border-radius: 3px;
+}
+.track.unknown .coverage {
+  background: var(--wash);
+}
+.coverage i {
   position: absolute;
   top: 0;
   bottom: 0;
+  background: #31896d;
+}
+.track::after,
+.track::before {
+  content: "";
+  position: absolute;
   left: var(--cursor);
-  border-left: 2px solid var(--ink);
+  pointer-events: none;
+  z-index: 2;
+}
+.track::before {
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--green);
+}
+.track::after {
+  top: 0;
+  width: 9px;
+  height: 9px;
+  background: var(--green);
+  transform: translate(-45%, -45%) rotate(45deg);
+}
+.track > div:last-child::before {
+  position: absolute;
+  content: "";
+  bottom: -3px;
+  left: var(--cursor);
+  height: 22px;
+  width: 4px;
+  background: white;
+  transform: translateX(-40%);
+  box-shadow: 0 0 5px #0007;
+  z-index: 3;
   pointer-events: none;
 }
 .track input {
@@ -180,7 +221,9 @@ section[data-size="3"] .tile:not([data-rank="0"]) .caption span {
   content: "";
   width: 65%;
   height: 18px;
-  background: var(--accent);
+  background: #ffbd70;
+  border: 1px solid #9b520f;
+  border-radius: 2px;
 }
 .track button:hover:before {
   height: 26px;
@@ -258,7 +301,7 @@ section[data-size="3"] .tile:not([data-rank="0"]) .caption span {
   }
   .track {
     height: 40px;
-    background-size: 200% 10px;
+    background-size: 13px 13px;
   }
   .track button:before {
     width: 6px;
@@ -328,10 +371,6 @@ section[data-size="3"] .tile:not([data-rank="0"]) .caption span {
   padding-inline: 0;
 }
 @media (max-width: 540px) {
-  #shared #kind {
-    flex: 1;
-    min-width: 52px;
-  }
   #shared #returnLive {
     font-size: 10px;
   }
@@ -340,5 +379,95 @@ section[data-size="3"] .tile:not([data-rank="0"]) .caption span {
   #shared .scale {
     gap: 1px;
     font-size: 8px;
+  }
+}
+.types {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+#shared #kind {
+  flex: 1;
+  min-width: 0;
+}
+#shared .types button,
+#archive .types button {
+  font: 500 12px var(--mono);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 5px 8px;
+  gap: 5px;
+  background: transparent;
+  border-bottom: 2px solid transparent;
+}
+.types button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#shared .types button[aria-pressed="true"],
+#archive .types button[aria-pressed="true"] {
+  background: #dbeae2;
+  color: #196245;
+  border-color: var(--green);
+}
+#shared .types button:hover,
+#archive .types button:hover {
+  background: var(--wash);
+}
+#archive #filter {
+  background: transparent;
+}
+#shared .legend {
+  font: 500 11px var(--mono);
+  margin: 5px 0 8px;
+  gap: 12px;
+}
+#indexNote {
+  color: var(--note);
+  font: 500 12px var(--mono);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+#indexNote:empty {
+  display: none;
+}
+#shared #indexNote button {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 12px;
+}
+@media (max-width: 780px) {
+  #shared #kind {
+    order: 3;
+    flex: 1 0 100%;
+    gap: 0;
+  }
+  #shared .types button {
+    flex: 1;
+    padding-inline: 3px;
+  }
+  #shared .legend {
+    gap: 7px;
+    font-size: 10px;
+  }
+  .track.activity {
+    height: 40px;
+    margin-block: 6px;
+  }
+  .track.activity svg {
+    height: 26px;
+  }
+  .track .coverage {
+    height: 14px;
   }
 }

@@ -63,9 +63,15 @@
         <select id="windowSize" aria-label="Intervalo">
           <option value="3600">Última hora</option>
           <option value="21600">Últimas 6 h</option>
-          <option value="86400">Últimas 24 h</option></select
-        ><select id="kind" aria-label="Tipo de evento"></select
-        ><button id="returnLive">● En vivo</button>
+          <option value="86400">Últimas 24 h</option>
+        </select>
+        <div
+          class="types"
+          role="group"
+          id="kind"
+          aria-label="Tipos de evento"
+        ></div>
+        <button id="returnLive">● En vivo</button>
       </div>
       <div id="lanes"></div>
       <div class="lane">
@@ -75,6 +81,10 @@
           ><span>Ahora</span>
         </div>
       </div>
+      <div class="legend">
+        <span>Grabado</span><span>Sin registro</span><span>Evento</span>
+      </div>
+      <div id="indexNote" role="status"></div>
       <div class="transport">
         <button id="prevTag" aria-label="Evento anterior">‹ Anterior</button>
         <div>
@@ -148,7 +158,12 @@
         <div class="eventHead">
           <strong>Eventos</strong><span id="total"></span>
         </div>
-        <select id="filter" aria-label="Tipo de evento"></select>
+        <div
+          class="types"
+          role="group"
+          id="filter"
+          aria-label="Tipos de evento"
+        ></div>
         <p id="notice" role="status"></p>
         <div id="events"></div>
       </aside>

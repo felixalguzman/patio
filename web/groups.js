@@ -1,4 +1,5 @@
-import { labels, stream } from "./archive.js";
+import { stream } from "./archive.js";
+import { activity, labels, filters } from "./activity.js";
 const $ = (s) => document.querySelector(s);
 const now = () => Math.floor(Date.now() / 1000);
 const stamp = (t) => new Date(t * 1000).toTimeString().slice(0, 8);
@@ -8,7 +9,7 @@ export function createGroups(config, tiles, refresh) {
   const grid = $("section"),
     nav = $("#groups"),
     panel = $("#shared"),
-    filter = $("#kind");
+    filter = filters($("#kind"), draw);
   const all = config.map((c, i) => ({
     ...c,
     el: tiles[i].el,
@@ -55,7 +56,7 @@ export function createGroups(config, tiles, refresh) {
         b.setAttribute("aria-pressed", String(b === button));
       for (const c of all) c.el.hidden = !list.includes(c);
       panel.hidden = list === all || list.length > 3;
-      filter.value = "";
+      filter.reset();
       edge = now();
       if (panel.hidden) {
         span = 3600;
@@ -69,11 +70,6 @@ export function createGroups(config, tiles, refresh) {
     nav.append(button);
   }
   nav.hidden = sets.size === 1;
-  filter.replaceChildren(
-    new Option("Todos", ""),
-    ...Object.entries(labels).map(([k, v]) => new Option(v, k)),
-  );
-  filter.onchange = draw;
   $("#windowSize").onchange = () => {
     span = Number($("#windowSize").value);
     stopPoll();
@@ -106,24 +102,49 @@ export function createGroups(config, tiles, refresh) {
       to = now();
     for (const c of current) {
       if (ctrl.signal.aborted) return;
-      if (c.span === span && c.fetched && to - c.fetched < 25) continue;
+      const full =
+        !panel.hidden && (!c.indexed || to - c.indexed >= 600 || c.partial);
+      if (!full && c.fetched && to - c.fetched < 25) continue;
+      const from = to - (full ? 86400 : 3600);
+
       try {
         const res = await fetch(
-          "/archive/day/" + c.channel + "?from=" + (to - span) + "&to=" + to,
+          "/archive/day/" + c.channel + "?from=" + from + "&to=" + to,
           { signal: ctrl.signal },
         );
         if (!res.ok) throw Error();
         const data = await res.json();
         if (ctrl.signal.aborted) return;
-        c.tags = Object.entries(data.tags).flatMap(([type, spans]) =>
-          spans.map(([t]) => ({ type, t })),
-        );
+        // Keep only tag metadata and coverage in this tab. Refresh the newest
+        // hour with overlap, preserving the real start of a spanning event.
+        const keep = !full && c.indexed && to - c.indexed < 600;
+        const rows = keep
+          ? c.rows.filter((x) => x.t < from && x.end >= to - 86400)
+          : [];
+        for (const [type, spans] of Object.entries({
+          ...data.tags,
+          coverage: data.coverage,
+        })) {
+          for (const [t, end] of spans) {
+            const previous =
+              t === from &&
+              rows.find((x) => x.type === type && x.end >= from - 1);
+            if (previous) previous.end = end;
+            else rows.push({ type, t, end });
+          }
+        }
+        c.rows = rows;
+        c.tags = rows.filter((x) => x.type !== "coverage");
+        c.coverage = rows.filter((x) => x.type === "coverage");
+        if (full) c.indexed = to;
+        else if (!keep) c.indexed = 0;
         c.partial = data.peopleUnavailable;
-        c.span = span;
+        c.span = c.indexed ? 86400 : 3600;
         c.fetched = to;
       } catch {
         if (ctrl.signal.aborted) return;
         c.tags = null;
+        c.indexed = 0;
         c.fetched = 0;
       }
     }
@@ -148,28 +169,44 @@ export function createGroups(config, tiles, refresh) {
       .querySelectorAll("#shared .scale span")
       .forEach((el, i) => (el.textContent = scale[i] || "Ahora"));
     lanes.replaceChildren();
+    const available = [];
+    let earlier = 0,
+      loading = false,
+      failed = false,
+      partial = false;
     for (const c of current) {
       const pending =
         c.tags === undefined ||
         (c.tags &&
           (c.span < span || (now() - c.fetched > 90 && position === null)));
+      if (pending) loading = true;
+      else if (!c.tags) failed = true;
+      else {
+        partial ||= c.partial;
+        for (const tag of c.tags) {
+          if (tag.t >= edge - span && tag.t <= edge) available.push(tag);
+          else if (
+            tag.t >= edge - 86400 &&
+            tag.t < edge - span &&
+            filter.accepts(tag.type)
+          )
+            earlier = Math.max(earlier, tag.t);
+        }
+      }
       const tags = pending
         ? undefined
         : c.tags?.filter(
-            (e) =>
-              e.t >= edge - span &&
-              e.t <= edge &&
-              (!filter.value || e.type === filter.value),
+            (e) => e.t >= edge - span && e.t <= edge && filter.accepts(e.type),
           );
       const count = c.el.querySelector(".eventsCount");
-      const missing = c.partial && filter.value === "person";
+      const missing = c.partial && filter.onlyPeople();
       count.textContent = pending
         ? "…"
         : !tags || missing
           ? "Sin índice"
           : tags.length +
             (tags.length === 1 ? " evento" : " eventos") +
-            (!filter.value && c.partial ? " · parcial" : "");
+            (filter.accepts("person") && c.partial ? " · parcial" : "");
       count.title = c.partial
         ? "Índice de personas no disponible"
         : $("#windowSize").selectedOptions[0].textContent;
@@ -178,10 +215,28 @@ export function createGroups(config, tiles, refresh) {
       lane.className = "lane";
       lane.style.setProperty("--accent", c.accent);
       lane.innerHTML =
-        '<span></span><div class="track"><input type="range" step="1" min="0" max="3600"><div></div></div>';
+        '<span></span><div class="track activity"><svg viewBox="0 0 960 60" preserveAspectRatio="none" aria-hidden="true"><path/></svg><div class="coverage"></div><input type="range" step="1" min="0" max="3600"><div></div></div>';
       lane.firstChild.textContent = c.name;
       const range = lane.querySelector("input"),
         track = range.parentNode;
+      activity(
+        track.querySelector("path"),
+        tags || [],
+        edge - span,
+        edge,
+        span / 96,
+      );
+      if (!pending && c.tags)
+        for (const { t, end } of c.coverage) {
+          const left = Math.max(t, edge - span),
+            right = Math.min(end + 1, edge);
+          if (right <= left) continue;
+          const band = document.createElement("i");
+          band.style.left = ((left - edge + span) * 100) / span + "%";
+          band.style.width = ((right - left) * 100) / span + "%";
+          track.querySelector(".coverage").append(band);
+        }
+      if (pending || !c.tags) track.classList.add("unknown");
       range.max = span;
       range.setAttribute("aria-label", "Hora de reproducción · " + c.name);
       range.oninput = () => {
@@ -214,6 +269,31 @@ export function createGroups(config, tiles, refresh) {
       lanes.append(lane);
     }
     events = [...new Set(events)].sort((a, b) => a - b);
+    if (!panel.hidden) {
+      filter.update(available, partial || failed, loading);
+      const note = $("#indexNote");
+      note.replaceChildren();
+      note.textContent = loading
+        ? "Consultando el índice…"
+        : failed
+          ? "Índice no disponible para algunas cámaras."
+          : partial
+            ? "Índice de personas incompleto."
+            : !events.length
+              ? "Sin eventos en este intervalo."
+              : "";
+      if (!loading && !events.length && earlier) {
+        const jump = document.createElement("button");
+        jump.textContent = "Ver último · " + stamp(earlier);
+        jump.onclick = () => {
+          span = edge - earlier + 5 < 21600 ? 21600 : 86400;
+          $("#windowSize").value = span;
+          draw();
+          seek(earlier - 5);
+        };
+        note.append(jump);
+      }
+    }
     paint();
   }
   function paint(t = position ?? edge) {
@@ -381,12 +461,35 @@ function createReplay(tick, finish, next) {
         for (const s of active) if (s.video.readyState < 2) fail(s);
       return;
     }
-    const leader = active[0].video,
-      t = leader.currentTime;
+    // A seek starts on a keyframe. Wait for all angles to buffer the
+    // latest actual start before advancing the shared playhead.
+    const leader = active[0];
+    const common = Math.max(...active.map((s) => s.from));
+    const t = Math.max(common, leader.from + leader.video.currentTime);
     if (
-      t >= until - from - 0.15 ||
       active.some(
-        (s) => s.video.ended && s.video.currentTime >= until - from - 1,
+        (s) =>
+          s.from + s.video.currentTime < common - 0.1 &&
+          (!s.video.buffered.length ||
+            s.from + s.video.buffered.end(s.video.buffered.length - 1) <=
+              common),
+      )
+    ) {
+      if (time - progress < 10000) return;
+      for (const s of active)
+        if (
+          s.from + s.video.currentTime < common - 0.1 &&
+          (!s.video.buffered.length ||
+            s.from + s.video.buffered.end(s.video.buffered.length - 1) <=
+              common)
+        )
+          fail(s);
+      return;
+    }
+    if (
+      t >= until - 0.15 ||
+      active.some(
+        (s) => s.video.ended && s.video.currentTime >= until - s.from - 1,
       )
     ) {
       if (until >= last) finish();
@@ -407,21 +510,22 @@ function createReplay(tick, finish, next) {
         fail(s);
         continue;
       }
-      if (v.currentTime - t > 0.3) {
+      const target = t - s.from;
+      if (v.currentTime - target > 0.3) {
         v.pause();
         continue;
       }
       if (
-        t - v.currentTime > 0.4 &&
+        target - v.currentTime > 0.4 &&
         v.buffered.length &&
-        v.buffered.end(v.buffered.length - 1) > t
+        v.buffered.end(v.buffered.length - 1) > target
       )
-        v.currentTime = t;
+        v.currentTime = target;
       if (v.paused) v.play().catch(() => {});
       if (v.currentTime > 0) s.message.textContent = "";
     }
     progress = time;
-    tick(from + Math.floor(t));
+    tick(Math.floor(t));
   }
   function start(list, t, edge) {
     if (
@@ -430,12 +534,12 @@ function createReplay(tick, finish, next) {
         (s) =>
           !s.failed &&
           s.video.buffered.length &&
-          t >= from + s.video.buffered.start(0) &&
-          t < from + s.video.buffered.end(0),
+          t >= s.from + s.video.buffered.start(0) &&
+          t < s.from + s.video.buffered.end(0),
       )
     ) {
       for (const s of items) {
-        s.video.currentTime = t - from;
+        s.video.currentTime = t - s.from;
         s.last = -1;
         s.changed = performance.now();
       }
@@ -458,6 +562,8 @@ function createReplay(tick, finish, next) {
       el.classList.add("review");
       el.querySelector("figure").append(video, message);
       const s = {
+        from,
+        to: until,
         el,
         video,
         message,
