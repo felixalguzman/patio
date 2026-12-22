@@ -48,11 +48,14 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
+	"github.com/pion/interceptor"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 )
@@ -74,8 +77,8 @@ type engine struct {
 }
 
 func pipeline(hd, copyOnly bool) string {
-	const src = "rtspsrc name=camera protocols=tcp latency=60 tcp-timeout=5000000 ! application/x-rtp,media=video,encoding-name="
-	const sink = " ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! appsink name=out sync=false max-buffers=4 drop=true"
+	const src = "rtspsrc name=camera protocols=tcp latency=80 buffer-mode=none tcp-timeout=5000000 ! application/x-rtp,media=video,encoding-name="
+	const sink = " ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! appsink name=out sync=true max-buffers=4 drop=false"
 	if copyOnly {
 		return src + "H264 ! rtph264depay" + sink
 	}
@@ -86,13 +89,41 @@ func pipeline(hd, copyOnly bool) string {
 	return src + "H265 ! rtph265depay ! h265parse ! vah265dec ! video/x-raw(memory:VAMemory),format=NV12 ! " + fmt.Sprintf("vah264enc b-frames=0 key-int-max=15 bitrate=%d ! video/x-h264,profile=constrained-baseline", rate) + sink
 }
 
-// Cameras can advertise 15 fps while sending fewer frames at night.
-// Use the last observed interval, with a fallback at startup and discontinuities.
-func sampleDuration(previous, current uint64, fps int) time.Duration {
-	if current > previous && current-previous >= uint64(time.Second/120) && current-previous <= uint64(time.Second/2) {
-		return time.Duration(current - previous)
+// WriteSample advances the *next* RTP timestamp. A single late camera
+// frame must not stretch the following frame. Estimate cadence from the
+// central three of five PTS deltas, keeping genuine rate changes.
+type cadence struct {
+	previous uint64
+	window   [5]time.Duration
+	cursor   int
+}
+
+func newCadence(fps int) cadence {
+	c := cadence{previous: ^uint64(0)}
+	for i := range c.window {
+		c.window[i] = time.Second / time.Duration(fps)
 	}
-	return time.Second / time.Duration(fps)
+	return c
+}
+func (c *cadence) step(pts uint64) time.Duration {
+	prev := c.previous
+	c.previous = pts
+	if pts > prev && pts-prev >= uint64(time.Second/120) && pts-prev <= uint64(time.Second/2) {
+		c.window[c.cursor] = time.Duration(pts - prev)
+		c.cursor = (c.cursor + 1) % len(c.window)
+	}
+	sorted := c.window
+	slices.Sort(sorted[:])
+	d := (sorted[1] + sorted[2] + sorted[3]) / 3
+	if sorted[3]-sorted[1] > sorted[2]/8 {
+		d = sorted[2]
+	}
+	// Restore whole-frame rates from millisecond-quantized camera clocks.
+	period := time.Second / ((time.Second + d/2) / d)
+	if (d - period).Abs() <= period/50 {
+		return period
+	}
+	return d
 }
 
 func (e *engine) pump(ctx context.Context, id string, f *feed) {
@@ -118,7 +149,7 @@ func (e *engine) pump(ctx context.Context, id string, f *feed) {
 			return
 		}
 		sink := C.gst_bin_get_by_name((*C.GstBin)(unsafe.Pointer(p)), name)
-		previous := ^uint64(0)
+		clock := newCadence(fps)
 		var pts C.guint64
 		last := time.Now()
 		for ctx.Err() == nil && time.Since(last) < 6*time.Second {
@@ -127,8 +158,8 @@ func (e *engine) pump(ctx context.Context, id string, f *feed) {
 				continue
 			}
 			last = time.Now()
-			f.track.WriteSample(media.Sample{Data: data[:n], Duration: sampleDuration(previous, uint64(pts), fps)})
-			previous = uint64(pts)
+			period := clock.step(uint64(pts))
+			f.track.WriteSample(media.Sample{Data: data[:n], Duration: period})
 		}
 		C.finish(p, sink)
 	}
@@ -230,6 +261,31 @@ func (e *engine) offer(w http.ResponseWriter, r *http.Request, id string, sdp []
 		}
 	}()
 }
+
+const playoutURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
+
+// Negotiate a 0–100 ms playout window (10 ms units) per peer.
+// The same encoded track can serve browsers with different extension IDs.
+type playout struct{ interceptor.NoOp }
+
+func (playout) NewInterceptor(string) (interceptor.Interceptor, error) { return &playout{}, nil }
+func (*playout) BindLocalStream(info *interceptor.StreamInfo, w interceptor.RTPWriter) interceptor.RTPWriter {
+	for _, ext := range info.RTPHeaderExtensions {
+		if ext.URI != playoutURI || ext.ID < 1 || ext.ID > 255 {
+			continue
+		}
+		delay, _ := (&rtp.PlayoutDelayExtension{MinDelay: 0, MaxDelay: 10}).Marshal()
+		return interceptor.RTPWriterFunc(func(h *rtp.Header, b []byte, a interceptor.Attributes) (int, error) {
+			out := h.Clone()
+			if err := out.SetExtension(uint8(ext.ID), delay); err != nil {
+				return w.Write(h, b, a)
+			}
+			return w.Write(&out, b, a)
+		})
+	}
+	return w
+}
+
 func runNative(addr string, tls bool, key string, c Config) error {
 	if tls {
 		return fmt.Errorf("native pilot requires loopback")
@@ -239,10 +295,18 @@ func runNative(addr string, tls bool, key string, c Config) error {
 	if err := m.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: codec, PayloadType: 102}, webrtc.RTPCodecTypeVideo); err != nil {
 		return err
 	}
+	if err := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: playoutURI}, webrtc.RTPCodecTypeVideo); err != nil {
+		return err
+	}
+	var registry interceptor.Registry
+	if err := webrtc.RegisterDefaultInterceptors(&m, &registry); err != nil {
+		return err
+	}
+	registry.Add(playout{})
 	var settings webrtc.SettingEngine
 	settings.SetIncludeLoopbackCandidate(true)
 	settings.SetInterfaceFilter(func(name string) bool { return name == "lo" })
-	e := &engine{cfg: c, api: webrtc.NewAPI(webrtc.WithMediaEngine(&m), webrtc.WithSettingEngine(settings)), feeds: map[string]*feed{}, passthrough: map[string]bool{}, peers: make(chan struct{}, 24)}
+	e := &engine{cfg: c, api: webrtc.NewAPI(webrtc.WithInterceptorRegistry(&registry), webrtc.WithMediaEngine(&m), webrtc.WithSettingEngine(settings)), feeds: map[string]*feed{}, passthrough: map[string]bool{}, peers: make(chan struct{}, 24)}
 	for _, id := range strings.Split(os.Getenv("PATIO_H264"), ",") {
 		if id == "" {
 			continue

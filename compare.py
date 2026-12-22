@@ -1,5 +1,6 @@
 """Local Linux benchmark. Pass each running Patio instance as port:pid."""
 
+import os
 import statistics
 import sys
 import time
@@ -7,6 +8,10 @@ from pathlib import Path
 
 import psutil
 from playwright.sync_api import sync_playwright
+
+seconds = int(os.environ.get("PATIO_SAMPLE_SECONDS", "20"))
+if seconds < 1:
+    raise ValueError("Sample duration must be positive")
 
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome")
@@ -62,7 +67,7 @@ with sync_playwright() as p:
         power = []
         gpu = []
         dev = Path("/sys/class/drm/card1/device")
-        for _ in range(40):
+        for _ in range(seconds * 2):
             page.wait_for_timeout(500)
             end, r = sample()
             ram.append(r)
@@ -86,11 +91,17 @@ with sync_playwright() as p:
             ],
             flush=True,
         )
+        total = [y - x for x, y in zip(a[0], z[0])]
+        dropped = [y - x for x, y in zip(a[1], z[1])]
+        if not all(total) or len(total) != page.locator(".tile").count():
+            raise RuntimeError("Missing or stalled preview")
         print(
             "fps",
-            [round((y - x) / delta, 1) for x, y in zip(a[0], z[0])],
+            [round(n / delta, 1) for n in total],
             "drops",
-            sum(z[1]) - sum(a[1]),
+            dropped,
+            "presentation drops/total",
+            f"{sum(dropped)}/{sum(total)} ({sum(dropped) / sum(total):.3%})",
             "jitter ms",
             round(1000 * (z[2] - a[2]) / (z[3] - a[3]), 1) if z[3] > a[3] else None,
             "decoded/drop/lost/freeze/sec",
