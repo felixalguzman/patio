@@ -12,7 +12,7 @@ A performance-first live and recorded video viewer for Hiseeu recorders using th
 
 ## Run locally
 
-Use x86-64 Linux or an Intel Mac, Go 1.25+, FFmpeg with libx264, curl and a browser with WebRTC H.264 support. The build script tests and compiles Patio and checks the SHA-256 of the downloaded [go2rtc 1.11.0 release](https://github.com/AlexxIT/go2rtc/releases/tag/v1.11.0). Review the scripts before running them.
+Use x86-64 Linux or an Intel Mac, Go 1.26+, FFmpeg with libx264, curl and a browser with WebRTC H.264 support. The build script tests and compiles Patio and checks the SHA-256 of the downloaded [go2rtc 1.11.0 release](https://github.com/AlexxIT/go2rtc/releases/tag/v1.11.0). Review the scripts before running them.
 
 ```sh
 git clone https://github.com/felixalguzman/patio.git
