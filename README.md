@@ -84,3 +84,5 @@ A six-camera Linux Quick Sync trial with warm previews reached the grid in 0.86 
 - The relay API and RTSP listeners use loopback ports 11984 and 18554. Local users can reach them. Use a trusted host. WebRTC media uses TCP and UDP 18555 on the host interfaces.
 - To revoke pilot sessions, stop Patio, remove private/key and restart. Browser sign-out only clears the current cookie. A shared access key is unsuitable for individually revocable family access.
 - For planned family access, see [Access design](ACCESS.md).
+
+See the [experimental Linux native engine](NATIVE.md) for a loopback-only live video alternative and comparison instructions.

@@ -104,7 +104,15 @@ func config(c Config) ([]byte, error) {
 	}
 	return json.Marshal(map[string]any{"api": map[string]any{"listen": "127.0.0.1:11984"}, "rtsp": map[string]string{"listen": "127.0.0.1:18554"}, "webrtc": map[string]any{"listen": ":18555", "ice_servers": []string{}}, "preload": preload, "streams": streams, "log": map[string]string{"level": "error"}})
 }
+
+type offerHandler func(http.ResponseWriter, *http.Request, string, []byte)
+
+var nativeServe func(string, bool, string, Config) error
+
 func handler(key string, tls bool, cfg Config) http.Handler {
+	return withOffer(key, tls, cfg, relayOffer)
+}
+func withOffer(key string, tls bool, cfg Config, offer offerHandler) http.Handler {
 	cams := cfg.Cameras
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /archive/{kind}/{channel}", newArchive(cfg).query)
@@ -137,20 +145,7 @@ func handler(key string, tls bool, cfg Config) http.Handler {
 			w.WriteHeader(400)
 			return
 		}
-		req, _ := http.NewRequestWithContext(r.Context(), "POST", "http://127.0.0.1:11984/api/webrtc?src="+id, strings.NewReader(string(body)))
-		req.Header.Set("Content-Type", "application/sdp")
-		res, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
-		if err != nil {
-			w.WriteHeader(503)
-			return
-		}
-		defer res.Body.Close()
-		if res.StatusCode/100 != 2 {
-			w.WriteHeader(502)
-			return
-		}
-		w.Header().Set("Content-Type", "application/sdp")
-		io.Copy(w, io.LimitReader(res.Body, 65536))
+		offer(w, r, id, body)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
@@ -169,6 +164,22 @@ func handler(key string, tls bool, cfg Config) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+func relayOffer(w http.ResponseWriter, r *http.Request, id string, body []byte) {
+	req, _ := http.NewRequestWithContext(r.Context(), "POST", "http://127.0.0.1:11984/api/webrtc?src="+id, strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/sdp")
+	res, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		w.WriteHeader(502)
+		return
+	}
+	w.Header().Set("Content-Type", "application/sdp")
+	io.Copy(w, io.LimitReader(res.Body, 65536))
 }
 func main() {
 	addr := os.Getenv("PATIO_ADDR")
@@ -204,6 +215,12 @@ func main() {
 	}
 }
 func serve(addr string, tls bool, key string, c Config) error {
+	if os.Getenv("PATIO_ENGINE") == "native" {
+		if nativeServe == nil {
+			return fmt.Errorf("rebuild with -tags native on Linux")
+		}
+		return nativeServe(addr, tls, key, c)
+	}
 	for _, cam := range c.Cameras {
 		for _, q := range []string{"hd", "sd"} {
 			defer os.Remove(fmt.Sprint("source-", cam.Channel, q, ".ffconcat"))
