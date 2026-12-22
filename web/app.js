@@ -2,7 +2,7 @@ import { setupArchive, openArchive, closeArchive } from "./archive.js";
 const $ = (s) => document.querySelector(s);
 let cameras = [],
   tiles = [];
-const dialog = $("dialog"),
+const dialog = $("#viewer"),
   main = $("main"),
   form = $("form");
 let releaseGrid,
@@ -40,7 +40,10 @@ function status() {
   const playing = tiles.filter((t) => t.el.classList.contains("live"));
   $("#count").textContent = paused
     ? "En pausa"
-    : playing.length + " de " + tiles.length + " en vivo";
+    : String(playing.length).padStart(2, "0") +
+      " / " +
+      String(tiles.length).padStart(2, "0") +
+      " en vivo";
   $("#metrics").textContent = playing.length
     ? "Inicio máx. " +
       (Math.max(...playing.map((t) => t.startup)) / 1000).toFixed(1) +
@@ -55,6 +58,30 @@ function player(el) {
   const video = el.querySelector("video"),
     hint = el.querySelector("em");
   const item = { el, video, startup: 0 };
+  const rate = el.querySelector(".rate");
+  const meter = el.querySelector(".segments");
+  // Reuse the existing watchdog counters. No polling the recorder or reading pixels.
+  let sampleTime = 0,
+    sampleFrames = 0;
+  function updateRate(now, frames) {
+    if (!rate || !video.getVideoPlaybackQuality) return;
+    if (!sampleTime || frames < sampleFrames) {
+      sampleTime = now;
+      sampleFrames = frames;
+    } else if (now - sampleTime >= 1900) {
+      const fps = Math.round(
+        ((frames - sampleFrames) * 1000) / (now - sampleTime),
+      );
+      item.fps = fps;
+      const text = fps + " FPS";
+      if (text !== rate.textContent) {
+        rate.textContent = text;
+        meter.style.setProperty("--fill", Math.min(fps / 15, 1) * 100 + "%");
+      }
+      sampleTime = now;
+      sampleFrames = frames;
+    }
+  }
   let pc, abort, timer, retry, source, frame;
   let failures = 0;
   function clearPreview() {
@@ -93,6 +120,12 @@ function player(el) {
     video.srcObject = null;
     el.classList.remove("live");
     hint.textContent = "En pausa";
+    if (rate) {
+      item.fps = null;
+      rate.textContent = "";
+      meter.style.removeProperty("--fill");
+      sampleTime = 0;
+    }
     status();
   }
   async function start(id) {
@@ -134,6 +167,7 @@ function player(el) {
       // The media clock can continue advancing after the remote track stalls.
       const count =
         video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
+      if (liveSince) updateRate(performance.now(), count);
       if (count > last && video.readyState >= 2) {
         last = count;
         progress = performance.now();
@@ -238,21 +272,123 @@ function toggleOrientation(bit) {
 }
 $("#mirror").onclick = () => toggleOrientation(1);
 $("#rotate").onclick = () => toggleOrientation(2);
+// Retain a minute of aggregate observations. Render charts only while open.
+const stats = $("#stats"),
+  historySamples = [];
+const numbers = new Intl.NumberFormat("es-DO");
+function drawStats() {
+  const running = tiles.filter((t) => t.el.classList.contains("live"));
+  $("#online").textContent = running.length + " / " + tiles.length;
+  $("#arc").style.clipPath =
+    "inset(0 " +
+    (50 + 50 * Math.cos((Math.PI * running.length) / tiles.length)) +
+    "% 0 0)";
+  let total = 0,
+    lost = 0,
+    valid = false;
+  const sources = tiles.map(({ el, fps }, idx) => {
+    const row = document.createElement("div"),
+      label = document.createElement("span"),
+      value = document.createElement("span");
+    label.textContent = cameras[idx][1];
+    const live = el.classList.contains("live");
+    row.classList.toggle("online", live);
+    value.textContent = live && fps != null ? fps + " fps" : "—";
+    row.append(label, value);
+    const q = el.querySelector("video").getVideoPlaybackQuality?.();
+    if (live && q) {
+      total += q.totalVideoFrames;
+      lost += q.droppedVideoFrames;
+      valid = true;
+    }
+    return row;
+  });
+  $("#sources").replaceChildren(...sources);
+  const fraction = total ? 1 - lost / total : 0;
+  $("#percent").textContent = total
+    ? (100 * fraction).toFixed(lost ? 2 : 0) + "%"
+    : "—";
+  $("#shown").style.width = 100 * fraction + "%";
+  $("#good").textContent = valid
+    ? numbers.format(total - lost) + " vistos"
+    : "Sin datos";
+  $("#lost").textContent = valid ? numbers.format(lost) + " omitidos" : "";
+  const last = historySamples.at(-1);
+  $("#speed").textContent = last ? last.fps + " fps" : "—";
+  $("#since").textContent = last
+    ? "Hace " + Math.round((last.t - historySamples[0].t) / 1000) + " s"
+    : "Esperando datos";
+  const max = Math.max(1, ...historySamples.map((s) => s.fps));
+  $("#historyLine").setAttribute(
+    "d",
+    last
+      ? "M0 100 " +
+          historySamples
+            .map(
+              (s) =>
+                "H" +
+                (300 * (s.t - historySamples[0].t)) /
+                  Math.max(1, last.t - historySamples[0].t) +
+                " V" +
+                (97 - (90 * s.fps) / max),
+            )
+            .join(" ") +
+          " V100"
+      : "",
+  );
+}
+setInterval(() => {
+  if (
+    main.hidden ||
+    dialog.open ||
+    paused ||
+    document.hidden ||
+    !tiles.some((t) => t.fps != null)
+  ) {
+    historySamples.length = 0;
+  } else {
+    const t = performance.now();
+    historySamples.push({
+      t,
+      fps: tiles.reduce((sum, v) => sum + (v.fps || 0), 0),
+    });
+    while (historySamples.length && t - historySamples[0].t > 60000)
+      historySamples.shift();
+  }
+  if (stats.open) drawStats();
+}, 2000);
+$("#performance").onclick = () => {
+  dismiss($("#account"));
+  drawStats();
+  stats.showModal();
+};
+$("#closeStats").onclick = () => stats.close();
+
 function build() {
+  historySamples.length = 0;
   tiles = cameras.map(([n, label]) => {
     const el = document.createElement("button");
     el.className = "tile";
     orient(el, n);
-    el.innerHTML =
-      '<div class="caption"><i></i><span></span><small></small></div>';
+    el.innerHTML = `<div class="caption">
+      <small></small><span></span>
+      <div class="readout" aria-hidden="true"><i class="segments"></i><data class="rate"></data></div>
+    </div>`;
     el.querySelector("span").textContent = label;
-    el.querySelector("small").textContent = String(n).padStart(2, "0");
+    el.querySelector("small").textContent =
+      "Canal " + String(n).padStart(2, "0");
+    el.querySelector(".readout").title =
+      "Fotogramas de entrada por segundo · Escala de 0 a 15";
     $("section").append(el);
     el.onclick = () => {
       selected = n;
       orient(focusPlayer.el, n);
       hd = true;
       $("#cameraTitle").textContent = label;
+      dialog.style.setProperty(
+        "--accent",
+        getComputedStyle(el).getPropertyValue("--accent"),
+      );
       clearTimeout(releaseGrid);
       keepGrid = true;
       releaseGrid = setTimeout(() => {
@@ -276,6 +412,7 @@ function refresh() {
   focusPlayer.set(active && dialog.open ? selected + (hd ? "hd" : "sd") : null);
   $("#quality").textContent = hd ? "Usar calidad SD" : "Usar calidad HD";
   $("#liveActions").hidden = main.hidden;
+  $("#performance").hidden = main.hidden;
   $("#pause").title = paused ? "Reanudar" : "Pausar";
   $("#pause").setAttribute("aria-label", $("#pause").title);
   $("#pause path").setAttribute(

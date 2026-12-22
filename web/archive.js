@@ -92,6 +92,7 @@ function close() {
 }
 function point(t) {
   pos.value = t - start;
+  $("#cursor").style.left = (100 * (t - start)) / (end - start) + "%";
   clock.value = stamp(t);
   $("#current").textContent = stamp(t);
 }
@@ -236,6 +237,23 @@ function events() {
     .filter((x) => !filter.value || filter.value === x.type)
     .sort((a, b) => b.t - a.t);
   $("#total").textContent = rows.length;
+  const bins = Array(Math.ceil((end - start) / 900)).fill(0);
+  for (const { t } of rows) bins[Math.floor((t - start) / 900)]++;
+  const peak = Math.max(1, ...bins);
+  $("#chartInfo").textContent = rows.length
+    ? "Eventos / 15 min · Máx. " + peak
+    : "Sin eventos";
+  $("#activityLine").setAttribute(
+    "d",
+    "M0 60 " +
+      bins
+        .map(
+          (n, i) =>
+            "V" + (58 - (52 * n) / peak) + " H" + (960 * (i + 1)) / bins.length,
+        )
+        .join(" ") +
+      " V60",
+  );
   $("#notice").textContent = [
     index.peopleUnavailable ? "Índice de personas no disponible." : "",
     !rows.length ? "Sin etiquetas del NVR para esta selección." : "",
@@ -283,6 +301,9 @@ async function load(autoplay = false) {
   editing = false;
   stop();
   index = null;
+  $("#activityLine").removeAttribute("d");
+  $("#chartInfo").textContent = "";
+  $("#cursor").style.left = "0";
   for (const id of ["events", "marks", "bands", "notice", "total"])
     $("#" + id).replaceChildren();
   pos.disabled = filter.disabled = $("#jump").disabled = true;

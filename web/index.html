@@ -4,26 +4,28 @@
     name="viewport"
     content="width=device-width,initial-scale=1,viewport-fit=cover"
   />
-  <meta name="theme-color" content="#101516" /><title>Patio · Cámaras</title>
+  <meta name="theme-color" content="#f2f2ed" /><title>Patio · Cámaras</title>
+  <link
+    rel="preload"
+    href="/fonts/barlow-condensed.woff2"
+    as="font"
+    type="font/woff2"
+    crossorigin
+  />
   <link rel="stylesheet" href="/style.css" />
   <link rel="stylesheet" href="/archive.css" />
   <header>
-    <b
-      ><svg
-        aria-hidden="true"
-        viewBox="0 0 28 28"
-        width="28"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="3"
-      >
-        <path d="M3 13V4h9m4 0h9v9m0 3v9h-9m-4 0H3v-9" />
-        <circle cx="14" cy="14" r="4" /></svg
-      >Patio</b
-    >
+    <div class="masthead">
+      <span>Monitor de cámaras</span>
+      <b>Patio<span class="print" aria-hidden="true"></span></b>
+    </div>
     <div id="liveActions" hidden>
       <span id="count" role="status"></span>
-      <button id="archiveOpen">Grabaciones</button>
+      <button id="archiveOpen">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 5v5h5M3.5 9.5a9 9 0 1 1 1 7M12 7v5l3 2" /></svg
+        >Grabaciones
+      </button>
       <button class="icon" id="pause" aria-label="Pausar" title="Pausar">
         <svg aria-hidden="true" viewBox="0 0 24 24">
           <path d="M8 5v14M16 5v14" />
@@ -33,7 +35,7 @@
     <details id="account" hidden>
       <summary aria-label="Más opciones" title="Más opciones">•••</summary>
       <div class="panel">
-        <small>WebRTC · Solo video<br /><span id="metrics"></span></small>
+        <button id="performance">Rendimiento</button>
         <button id="logout">Cerrar sesión</button>
       </div>
     </details>
@@ -72,16 +74,29 @@
           ><em id="message" role="status"></em>
         </figure>
         <div class="strip">
-          <div id="rail">
-            <div id="bands"></div>
-            <div id="marks"></div>
-            <input
-              type="range"
-              id="position"
-              min="0"
-              step="1"
-              aria-label="Hora de grabación"
-            />
+          <div class="stripHead">
+            <span>Actividad</span><small id="chartInfo"></small>
+          </div>
+          <div class="activity">
+            <svg
+              viewBox="0 0 960 60"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path id="activityLine" />
+            </svg>
+            <div id="cursor"></div>
+            <div id="rail">
+              <div id="bands"></div>
+              <div id="marks"></div>
+              <input
+                type="range"
+                id="position"
+                min="0"
+                step="1"
+                aria-label="Hora de grabación"
+              />
+            </div>
           </div>
           <div class="ticks">
             <span>00:00</span><span>06:00</span><span>12:00</span
@@ -108,7 +123,7 @@
       </aside>
     </div>
   </div>
-  <dialog aria-labelledby="cameraTitle">
+  <dialog id="viewer" aria-labelledby="cameraTitle">
     <nav>
       <button id="back" class="icon" aria-label="Volver" title="Volver">
         <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -139,6 +154,50 @@
       </details>
     </nav>
     <article></article>
+  </dialog>
+  <dialog id="stats" aria-labelledby="statsTitle">
+    <nav>
+      <div>
+        <h2 id="statsTitle">Rendimiento</h2>
+        <small>WebRTC · Vista en vivo</small>
+      </div>
+      <button id="closeStats" aria-label="Cerrar rendimiento">Cerrar</button>
+    </nav>
+    <div class="instruments">
+      <div class="instrument">
+        <h3>Cámaras en vivo</h3>
+        <div class="dial">
+          <svg viewBox="0 0 220 114" aria-hidden="true">
+            <path d="M10 110 A100 100 0 0 1 210 110" pathLength="200" />
+            <path
+              id="arc"
+              d="M10 110 A100 100 0 0 1 210 110"
+              pathLength="200"
+            />
+          </svg>
+          <div><output id="online"></output><small id="metrics"></small></div>
+        </div>
+        <div id="sources"></div>
+      </div>
+      <div class="instrument">
+        <h3>Fotogramas mostrados en el navegador</h3>
+        <output id="percent"></output>
+        <div class="bar"><div id="shown"></div></div>
+        <div class="key"><span id="good"></span><span id="lost"></span></div>
+        <div class="stripHead">
+          FPS de entrada · total <small id="speed"></small>
+        </div>
+        <svg
+          class="plot"
+          viewBox="0 0 300 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path id="historyLine" />
+        </svg>
+        <div class="key"><span id="since"></span><span>Ahora</span></div>
+      </div>
+    </div>
   </dialog>
   <script type="module" src="/app.js"></script>
 </html>

@@ -267,3 +267,151 @@ button:disabled {
 #events img {
   height: 45px;
 }
+#archive {
+  padding-bottom: 32px;
+}
+#archive h1 {
+  font-size: clamp(28px, 3vw, 40px);
+}
+#archive nav {
+  margin: 10px 0;
+}
+#archive button,
+#archive input,
+#archive select {
+  background: #2a2b2b;
+  color: var(--ink);
+  border: 1px solid transparent;
+}
+#archive button:hover,
+#archive select:hover {
+  background: #393a3a;
+}
+#archive #jump {
+  background: var(--ink);
+  color: var(--paper);
+}
+#archive #jump:hover {
+  background: var(--mint);
+}
+#archive .player,
+#archive aside {
+  background: #212222;
+  border: 5px solid #111212;
+}
+#archive #events button {
+  background: transparent;
+  text-align: left;
+  justify-content: flex-start;
+  border-radius: 0;
+  border-bottom: 1px solid #393b3b;
+}
+#archive #events button:hover,
+#archive #events button[aria-current] {
+  background: #303836;
+}
+#archive #filter {
+  background: #303131;
+}
+.eventHead strong {
+  font:
+    600 19px Arial,
+    sans-serif;
+  text-transform: none;
+}
+#total {
+  font-size: 16px;
+}
+#archive .stripHead {
+  margin-top: 0;
+}
+.activity {
+  position: relative;
+}
+.activity svg {
+  width: 100%;
+  height: 54px;
+  display: block;
+}
+#cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--mint);
+  pointer-events: none;
+}
+#cursor::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background: var(--mint);
+  position: absolute;
+  top: 0;
+  left: -5px;
+}
+#archive #rail {
+  background: repeating-linear-gradient(-45deg, #444747 0 2px, #313333 2px 5px);
+  height: 20px;
+}
+#archive #position {
+  background: transparent;
+  min-height: 44px;
+  top: -12px;
+  outline-offset: 0;
+}
+#bands div {
+  background: #31896d;
+}
+#marks div {
+  top: -5px;
+  height: 10px;
+  border-radius: 3px;
+}
+#archive .legend,
+#archive .ticks,
+#events small {
+  letter-spacing: 0;
+  text-transform: none;
+}
+#archive .transport {
+  gap: 8px;
+}
+#archive .tools {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) auto auto auto auto;
+}
+#archive .tools > * {
+  min-width: 0;
+  width: 100%;
+}
+@media (max-width: 760px) {
+  #archive .tools {
+    grid-template-columns: 1fr 1fr 46px;
+  }
+  #archive #channel {
+    grid-column: 1/3;
+  }
+  #archive #reload {
+    grid-area: 1/3;
+  }
+  #archive #jump {
+    grid-column: 3;
+    padding: 4px;
+    font-size: 0;
+  }
+  #archive #jump::after {
+    content: "▶";
+    font-size: 16px;
+  }
+  #archive .legend {
+    gap: 7px;
+    font-size: 10px;
+  }
+  #archive .stripHead {
+    flex-wrap: wrap;
+  }
+  #archive select {
+    font-size: 14px;
+  }
+}

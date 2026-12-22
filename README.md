@@ -2,7 +2,7 @@
 
 A performance-first live and recorded video viewer for Hiseeu recorders using the RTSP paths below. The interface is in Spanish. The host pulls HEVC from the NVR on demand, converts video to H.264 with FFmpeg, and shares each active stream through [go2rtc](https://github.com/AlexxIT/go2rtc) over WebRTC. Home Assistant is optional.
 
-- Multi-camera preview grid with a startup timer
+- Multi-camera preview grid with frame rates and a [performance panel](DESIGN.md)
 - Tap a camera for its main stream, switch between SD and HD, or go fullscreen
 - Pause or hide the page to close the viewer's connections
 - Browse recorder footage by camera and local date, jump to native events and download short MP4 clips
@@ -92,3 +92,5 @@ A six-camera Linux Quick Sync trial with warm previews reached the grid in 0.86 
 - For planned family access, see [Access design](ACCESS.md).
 
 See the [experimental Linux native engine](NATIVE.md) for a loopback-only live video alternative and comparison instructions.
+
+The bundled Barlow Condensed and IBM Plex Mono fonts are distributed under the SIL Open Font License. See [font licenses](web/fonts/).
